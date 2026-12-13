@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "types": ["vite/client", "node"],
+    "skipLibCheck": true,
+    "paths": {
+      "@tea-engine/core": ["./src/engine/index.ts"],
+      "@tea-engine/core/author": ["./src/engine/author.ts"],
+      "@tea-engine/core/compiler": ["./tools/compiler.ts"],
+      "@tea-engine/core/inspector": ["./src/lab/inspector.ts"]
+    },
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["src", "tools", "tests", "examples", "vite.config.ts"]
+}

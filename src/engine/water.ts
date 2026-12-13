@@ -1,0 +1,93 @@
+import { Vector4 } from 'three'
+import { clamp } from './math'
+import { FX, type V3, type WorldData } from './types'
+
+type Noise = { data: ArrayLike<number>; width: number; height: number }
+const lifetime = 1.48
+const capacity = 6
+
+function smooth(a: number, b: number, x: number) {
+  const u = clamp((x - a) / (b - a))
+  return u * u * (3 - 2 * u)
+}
+
+/** CPU equivalent of linear filtering and repeat wrapping in the ground
+ * shader. A step samples a broad area, so ignore the last few mm of relief. */
+function sample(tex: Noise, u: number, v: number, channel: number) {
+  const { width: w, height: h, data } = tex
+  const x = (u - Math.floor(u)) * w - 0.5,
+    y = (v - Math.floor(v)) * h - 0.5
+  const i = Math.floor(x),
+    j = Math.floor(y),
+    a = x - i,
+    b = y - j
+  const left = (i + w) % w,
+    right = (i + 1) % w,
+    bottom = (j + h) % h,
+    top = (j + 1) % h
+  const pixel = (x: number, y: number) => data[(y * w + x) * 4 + channel]
+  return (
+    ((pixel(left, bottom) * (1 - a) + pixel(right, bottom) * a) * (1 - b) +
+      (pixel(left, top) * (1 - a) + pixel(right, top) * a) * b) /
+    255
+  )
+}
+
+/** Foot strikes, falling drops and small moving objects can disturb puddles.
+ * Only active waves cost fragment work. The queue is bounded on every tier. */
+export class WaterField {
+  rainWetness = 0
+  exposedAt?: (x: number, y: number, z: number) => boolean
+  readonly fronts = Array.from({ length: capacity }, () => new Vector4())
+  readonly heights = new Float32Array(capacity)
+  private readonly impacts: { point: V3; strength: number; age: number }[] = []
+  constructor(
+    private readonly world: WorldData,
+    private readonly noise: Noise,
+  ) {}
+  get count() {
+    return this.impacts.length
+  }
+
+  /** Wetness in the range [0,1] at a point on a horizontal reflecting patch. */
+  wetness([x, y, z]: V3) {
+    for (const { bounds: b, plane, wet = 1, fx } of this.world.receivers) {
+      if (x < b[0] || x > b[3] || y < b[1] - 0.02 || y > b[4] + 0.02 || z < b[2] || z > b[5]) continue
+      if (fx === FX.water) return wet
+      const u = (x + 0.27 * z) * 0.083 + 0.2,
+        v = (z - x * 0.16) * 0.083 + 0.07
+      const a = (x + z * 0.39) * 0.386 + 0.41,
+        c = (z + x * 0.21) * 0.386 + 0.21
+      const tide = 0.59 * sample(this.noise, u, v, 0) + 0.24 * sample(this.noise, u, v, 1)
+      const grit = 0.13 * sample(this.noise, a, c, 1) + 0.08 * sample(this.noise, a, c, 2)
+      const edge = fx === FX.pool || (fx === undefined && plane === 1) ? 0.577 : fx === FX.ground ? 0.712 : 0.655
+      const puddle =
+        this.rainWetness && this.exposedAt?.(x, y, z) ? this.rainWetness * (fx === FX.ground ? 0.142 : 0.104) : 0
+      return wet * smooth(edge - 0.025, edge + 0.042, tide + grit + 0.075 * 0.5 + puddle)
+    }
+    return 0
+  }
+  /** Return local wetness so one event can inform both sound and visuals. */
+  disturb(point: V3, strength = 1) {
+    const wet = this.wetness(point)
+    if (wet > 0.04 && strength > 0) {
+      if (this.count === capacity) this.impacts.shift()
+      this.impacts.push({ point: [...point], strength: Math.min(strength, 3) * Math.sqrt(wet), age: 0 })
+    }
+    return wet
+  }
+  /** @internal Reuse the same uniform arrays every frame. */
+  advance(dt: number) {
+    for (const wave of this.impacts) wave.age += dt
+    while (this.count && this.impacts[0].age >= lifetime) this.impacts.shift()
+    for (let i = 0; i < this.count; i++) {
+      const { point: p, strength, age } = this.impacts[i]
+      const radius = 0.035 + 1.24 * age - 0.223 * age * age
+      this.fronts[i].set(p[0], p[1], p[2], radius)
+      this.heights[i] = (strength * (1 - age / lifetime) ** 2) / (0.7 + radius)
+    }
+  }
+  clear() {
+    this.impacts.length = 0
+  }
+}

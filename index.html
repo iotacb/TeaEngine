@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <link rel="icon" href="data:," />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#171818" />
+    <title>Meridian · TeaEngine lighting study</title>
+    <link rel="stylesheet" href="./examples/meridian/style.css" />
+  </head>
+  <body>
+    <canvas
+      id="view"
+      aria-label="Walk around a brass armillary sphere in a sunlit gallery. Use WASD to move, drag to look."
+    ></canvas>
+    <div id="stick" hidden><i></i></div>
+    <header>
+      <svg viewBox="-25 -25 50 50" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+        <circle r="19" />
+        <ellipse rx="23" ry="7" transform="rotate(-32)" />
+        <ellipse rx="7" ry="19" transform="rotate(-32)" />
+        <circle r="3" fill="currentColor" />
+      </svg>
+      <div>
+        <small>TeaEngine</small>
+        <h1>Meridian</h1>
+      </div>
+    </header>
+    <output id="progress">Opening the gallery</output>
+    <footer hidden>
+      <p id="guide"></p>
+      <div role="group" aria-label="Lighting controls">
+        <button id="motion" title="Space" aria-pressed="true">Orbit</button>
+        <button id="gi" title="G" aria-pressed="true">Bounce light</button>
+        <button id="shadows" title="Sundial shadows" aria-pressed="true">Shadows</button>
+        <button id="rays" title="R" aria-pressed="true">Shafts</button>
+        <button id="torch" title="F" aria-pressed="false">Torch</button>
+        <button id="day" title="Run or pause a one-minute day (T)" aria-pressed="false">Day cycle</button>
+        <button id="weather" title="Change weather (K)" aria-label="Change weather, now clear">Clear</button>
+      </div>
+    </footer>
+    <script type="module" src="./examples/meridian/main.ts"></script>
+  </body>
+</html>

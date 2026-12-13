@@ -1,0 +1,131 @@
+<canvas id="view" aria-label="Scene lighting comparison"></canvas>
+<div id="stick" hidden><i></i></div>
+<output id="loading">Opening lightmaps</output>
+<main hidden>
+  <header>
+    <div class="brand">
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 30 30"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linejoin="round"
+      >
+        <path d="m15 2 13 7v12l-13 7-13-7V9Zm0 26V16L2 9m26 0-13 7M8.5 5.5l13 7V24m-13 0V12.5l13-7" />
+      </svg>
+      <b>TeaEngine</b><span>Lighting inspector</span>
+    </div>
+    <div class="metrics">
+      <output id="report"></output><a id="open-game" href="./">Open game <span>↗</span></a>
+    </div>
+  </header>
+  <div id="split">
+    <div class="stem"></div>
+    <button
+      id="grip"
+      role="slider"
+      aria-label="Width of inspection view"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="50"
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="m8 7-5 5 5 5m8-10 5 5-5 5" />
+      </svg>
+    </button>
+  </div>
+  <div class="tag channel" id="left"></div>
+  <div class="tag beauty" id="right">Final render</div>
+  <footer>
+    <p class="help"></p>
+    <div class="tray">
+      <label
+        ><span>Viewpoint</span
+        ><select id="scene"></select
+      ></label>
+      <label
+        ><span>Render pass</span
+        ><select id="pass"></select
+      ></label>
+      <label
+        ><span>Time of day</span
+        ><select id="sky"></select
+      ></label>
+      <label
+        ><span>Quality</span
+        ><select id="tier"></select
+      ></label>
+      <div class="tools">
+        <button
+          id="adjust"
+          aria-expanded="false"
+          aria-controls="editor"
+          title="Adjust look (T)"
+          aria-label="Adjust look"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 6h10m4 0h4M3 12h3m4 0h11M3 18h11m4 0h3" />
+            <circle cx="15" cy="6" r="2" />
+            <circle cx="8" cy="12" r="2" />
+            <circle cx="16" cy="18" r="2" />
+          </svg>
+        </button>
+        <button id="compare" title="Split screen (B)" aria-label="Toggle split screen" aria-pressed="true">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M12 2v20M9 5H3v14h6m6-14h6v14h-6M6 9v6M18 9v6" />
+          </svg>
+        </button>
+        <button id="flash" title="Flashlight (F)" aria-label="Flashlight" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m12 16-6 6-4-4 6-6 1-5 2-2 8 8-2 2-5 1ZM6 14l4 4m5-13 2-3m0 5 3-3m-1 6 3-2" />
+          </svg>
+        </button>
+        <button id="capture" title="Save high-resolution PNG" aria-label="Save frame">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5 8h2.5L9 5h6l1.5 3H21v12H3V8Z" />
+            <circle cx="12" cy="13.5" r="3.3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div id="info"></div>
+    <output id="sky-message" hidden></output>
+  </footer>
+  <aside id="editor" aria-label="Adjust look" hidden>
+    <div class="edit-top">
+      <strong>Adjust look</strong>
+      <button id="preview-original" aria-label="Preview original" aria-pressed="false" title="Preview original (O)">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M2 12c6-10 14-10 20 0-6 10-14 10-20 0Z" />
+          <circle cx="12" cy="12" r="3.3" />
+        </svg>
+        <span>Original</span>
+      </button>
+      <button id="close-editor" aria-label="Close adjustments" title="Close (Esc)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></svg>
+      </button>
+    </div>
+    <div class="edit-tabs" role="group" aria-label="Adjustment group">
+      <button data-group="light" aria-pressed="true">Lighting</button>
+      <button data-group="air" aria-pressed="false">Environment</button>
+      <button data-group="lens" aria-pressed="false">Lens</button>
+    </div>
+    <div class="adjustments" id="sliders">
+      <label id="lab-weather" hidden
+        >Weather
+        <select id="weather" aria-label="Preview weather"></select>
+      </label>
+    </div>
+    <div id="look-status" role="status" hidden></div>
+    <div class="edit-bottom">
+      <button id="reset-look" title="Restore initial settings">Reset</button>
+      <input type="file" id="look-file" accept=".json,application/json" hidden />
+      <button id="load-look">Load preset</button>
+      <button id="save-look">
+        Save preset
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg>
+      </button>
+    </div>
+  </aside>
+</main>

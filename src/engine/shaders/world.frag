@@ -1,0 +1,469 @@
+precision highp float;
+precision highp sampler2D;
+precision highp sampler2DArray;
+precision highp sampler3D;
+precision highp sampler2DShadow;
+in vec3 vP,vN;
+in vec2 vUV,vLM;
+flat in vec4 vPigment,vSurface;
+flat in float vRelief;
+uniform vec3 cameraPosition,uSun,uEnergy,uGrid,uGridSize,uTorch,uAim;
+uniform float uCell,uGI,uTime,uClip,uShadowTexel,uFlash,uShadows,uRain,uSoftness;
+uniform int uLightCount;
+uniform float uLamps;
+uniform sampler2DArray tAlbedo,tRelief;
+uniform sampler2D tWeather,tMirror,tPool,tContact;
+uniform vec4 uClimate;
+uniform float uDrift;
+uniform float uAO,uContactScale;
+uniform sampler2DShadow tShadow,tTorch,tDynamic;
+uniform mat4 uDynamicMatrix;
+uniform float uDynamic;
+
+uniform mat4 uLightMatrix,uTorchMatrix,uMirror,uPool;
+uniform vec2 uPlanes;
+uniform vec4 uPoints[8];
+uniform vec3 uColors[8];
+#ifndef REFLECT_PASS
+uniform highp samplerCube tRoom0,tRoom1,tRoom2;
+uniform int uImpacts;
+uniform vec4 uFronts[6];
+uniform float uHeights[6];
+uniform mat4 uCamera;
+uniform int uRoomCount;
+uniform float uRoomMips;
+uniform vec3 uRoomLo[3],uRoomHi[3],uRoomCenter[3];
+#endif
+layout(location=0) out vec4 fragColor;
+#ifdef INSPECT
+layout(location=1) out vec4 inspection;
+uniform int uChannel;
+vec3 visualize(vec3 light){return sqrt(max(vec3(0.),light)/(.37+max(vec3(0.),light)));}
+#endif
+
+float sat(float v){return clamp(v,0.,1.);}
+vec3 sq(vec3 a){return a*a;}
+vec3 cubeFace(vec3 grid,float face) {
+  grid.y=(grid.y+face)*(1./6.);
+  return probeRadiance(grid);
+}
+// Trilinearly interpolated ambient cube. Offset the query away from a wall
+// to bias the result towards the volume containing the visible face.
+vec3 incident(vec3 p,vec3 n) {
+  vec3 light=vec3(0.);
+  if(vLM.x>0.) light=surfaceRadiance(vLM);
+  else {
+  vec3 g=clamp((p-uGrid)/uCell+n*.26+.5,vec3(.5),uGridSize-.5)/uGridSize;
+  vec3 w=n*n;
+    light=cubeFace(g,n.x<0.?1.:0.)*w.x+cubeFace(g,n.y<0.?3.:2.)*w.y+cubeFace(g,n.z<0.?5.:4.)*w.z;
+  }
+  return light;
+}
+#ifdef SOLAR_TAPS
+uniform sampler2D tBlockers;
+uniform vec3 uShadowExtent;
+uniform float uPhase;
+// A finite sun is a disc of directions around the central shadow ray.
+// Estimate the nearest solid layer from the red channel already attached
+// to the architectural depth target. Its 8-bit precision is used only for
+// penumbra width. Actual visibility is still compared at full depth.
+float discVisibility(vec3 c, vec3 n, float center){
+  vec2 invSpan=1./uShadowExtent.xy;
+  vec3 axes=mat3(uLightMatrix)*n;
+  // Plane depth gradient in the shadow projection. Referencing the
+  // receiver plane avoids acne when broad filters meet a grazing floor.
+  float cosine=dot(n,uSun);
+  vec2 slope=axes.xy*uShadowExtent.xy*uShadowExtent.xy/(max(.085,abs(cosine))*uShadowExtent.z)*sign(cosine);
+  float phase=fract(uPhase+52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853;
+  vec2 axis=vec2(cos(phase),sin(phase));
+  const mat2 turn=mat2(-.73737,.67549,-.67549,-.73737);
+  float blockers=0.,gap=0.;
+  float searchRadius=clamp(.104*uSoftness,.018,.132);
+  for(int i=0;i<8;i++){
+    vec2 delta=axis*(searchRadius*sqrt(float(i)/7.))*invSpan;
+    float depth=1.-textureLod(tBlockers,c.xy+delta,0.).r;
+    float distance=(c.z+dot(delta,slope)-depth)*uShadowExtent.z;
+    if(distance>.28){
+      // A nearby edge should stay sharp even with tree canopy behind it.
+      float weight=1./(1.+distance);
+      gap+=distance*weight;
+      blockers+=weight;
+    }
+    axis=turn*axis;
+  }
+  // tan(angular radius) * distance to blocker, in world metres.
+  vec2 radius=max(vec2(.84*uShadowTexel),min(.134,.00465*uSoftness*gap/max(blockers,.0001))*invSpan);
+  float sum=center;
+  for(int i=1;i<SOLAR_TAPS;i++){
+    vec2 delta=axis*radius*sqrt((float(i)+.5)/float(SOLAR_TAPS));
+    // Comparison maps have one level. Explicit zero gradients also keep
+    // drivers from deriving implicit gradients across divergent fragments.
+    sum+=textureGrad(tShadow,c+vec3(delta,dot(slope,delta)),vec2(0.),vec2(0.));
+    axis=turn*axis;
+  }
+  return sum/float(SOLAR_TAPS);
+}
+#endif
+float sunVisibility(vec3 p,vec3 n,float cosine) {
+  vec3 c=(uLightMatrix*vec4(p+n*(.004+.014*(1.-cosine)),1.)).xyz;
+  if(any(greaterThan(abs(c.xy-.5),vec2(.5))))return 1.;
+  c.z-=.000055+.000085*(1.-cosine);
+  float s=texture(tShadow,c);
+  #ifdef REFLECT_PASS
+  return s;
+  #elif defined(SOLAR_TAPS)
+  return discVisibility(c,n,s);
+  #else
+  vec2 k=vec2(1.05,.42)*uShadowTexel*min(1.55,.62+uSoftness);
+  s+=texture(tShadow,c+vec3(k,0.));
+  s+=texture(tShadow,c-vec3(k,0.));
+  s+=texture(tShadow,c+vec3(k.y,-k.x,0.));
+  s+=texture(tShadow,c-vec3(k.y,-k.x,0.));
+  return .2*s;
+  #endif
+}
+vec3 microNormal(vec3 base,vec2 slopes) {
+  vec3 dp1=dFdx(vP),dp2=dFdy(vP);
+  vec2 duv1=dFdx(vUV),duv2=dFdy(vUV);
+  vec3 a=cross(dp2,base),b=cross(base,dp1);
+  vec3 t=a*duv1.x+b*duv2.x,bt=a*duv1.y+b*duv2.y;
+  float k=inversesqrt(max(1.e-14,max(dot(t,t),dot(bt,bt))));
+  return normalize(base+(t*slopes.x+bt*slopes.y)*k);
+}
+// Cook-Torrance single-scattering GGX. Light intensity is divided by pi
+// at authoring time, cancelling Lambert's 1/pi and the pi in D.
+float glintLimit=16.;
+vec3 brdf(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
+  float nl=sat(dot(n,l)), nv=max(.045,dot(n,v));
+  vec3 h=normalize(l+v);
+  float nh=sat(dot(n,h)),vh=sat(dot(v,h));
+  float a=rough*rough,a2=a*a;
+  float f=(nh*a2-nh)*nh+1.;
+  float distribution=a2/max(1.e-6,f*f);
+  float vis=.5/max(.002,nl*(nv*(1.-a)+a)+nv*(nl*(1.-a)+a));
+  vec3 fresnel=mix(f0,vec3(1.),pow(1.-vh,5.));
+  vec3 specular=distribution*vis*fresnel;
+  return (diffuse*(1.-fresnel)+specular/(1.+specular/glintLimit))*nl;
+}
+#ifndef REFLECT_PASS
+// Expanding capillary rings are attached to the wet surface in metres.
+// Two staggered tilings let neighboring rings overlap at the cell edges.
+vec3 impact(vec2 p,float time){
+  vec2 cell=floor(p);
+  vec3 h=fract(vec3(cell.xyx)*vec3(.1031,.103,.0973));
+  h+=dot(h,h.yzx+33.33);
+  h=fract((h.xxy+h.yzz)*h.zyx);
+  float stamp=time+h.z;
+  float t=fract(stamp);
+  vec2 centre=.37+.26*fract(h.xy*17.+floor(stamp)*vec2(.743,.523));
+  vec2 d=fract(p)-centre;
+  float radius=length(d);
+  float x=radius-(.025+.324*t);
+  float band=1.-smoothstep(.0,.115,abs(x));
+  float slope=sin(x*92.)*band*band*(1.-t)*(1.-t)*smoothstep(.0,.07,t);
+  return vec3(d/max(.0001,radius)*slope,abs(slope));
+}
+// A radial packet, with shorter capillary waves trailing behind the crest.
+// The CPU integrates propagation and damping once per impact.
+vec2 disturbance(vec3 p){
+  vec2 slope=vec2(0.);
+  for(int i=0;i<uImpacts;i++){
+    vec4 front=uFronts[i];
+    vec3 dp=p-front.xyz;
+    if(abs(dp.y)>.07)continue;
+    float r=length(dp.xz);
+    float d=r-front.w;
+    if(abs(d+.052)>.24)continue;
+    float fade=smoothstep(-.292,-.038,d)*(1.-smoothstep(.0,.188,d));
+    float phase=d*(66.-81.*d);
+    slope+=dp.xz/max(.043,r)*(sin(phase)*fade*.105*uHeights[i]);
+  }
+  return slope;
+}
+// Parallax-correct a room capture by intersecting the reflected ray with
+// the proxy walls. At a boundary fade towards diffuse-only lighting.
+vec3 localReflection(vec3 origin,vec3 ray,float rough){
+  for(int i=0;i<3;i++){
+    if(i>=uRoomCount)break;
+    vec3 a=uRoomLo[i],b=uRoomHi[i],inside=min(origin-a,b-origin);
+    float edge=min(inside.x,min(inside.y,inside.z));
+    if(edge<0.)continue;
+    vec3 walls=mix(a,b,step(vec3(0.),ray));
+    vec3 t=abs(walls-origin)/max(abs(ray),vec3(.0001));
+    vec3 r=origin+ray*min(t.x,min(t.y,t.z))-uRoomCenter[i];
+    float mip=clamp(rough*(1.55-.55*rough)*uRoomMips-.5,0.,uRoomMips);
+    vec3 sampleLight;
+    if(i==0)sampleLight=textureLod(tRoom0,r,mip).rgb;
+    else if(i==1)sampleLight=textureLod(tRoom1,r,mip).rgb;
+    else sampleLight=textureLod(tRoom2,r,mip).rgb;
+    return unpackLight(sampleLight)*smoothstep(0.,.39,edge);
+  }
+  return vec3(0.);
+}
+#endif
+vec3 reflected(bool lower,vec2 ripple){
+  vec4 q=(lower?uPool:uMirror)*vec4(vP,1.);
+  vec2 uv=q.xy/max(.01,q.w)*.5+.5;
+  float border=smoothstep(.0,.04,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
+  // Bound distortion to the guard band of the reflection window.
+  vec2 distortion=clamp(ripple*max(.35,2.1/(1.+q.w*.23)),-.05,.05);
+  vec2 duv=clamp(uv+distortion,.002,.998);
+  vec3 sampleLight=lower?texture(tPool,duv).rgb:texture(tMirror,duv).rgb;
+  return unpackLight(sampleLight)*border;
+}
+// Treat the two sides of a leaf separately. Only a fraction of the
+// incident sunlight passes through it. Keep the brightest rim when the
+// viewer looks towards the sun, with the same response in puddles.
+vec3 leafResponse(float facing,vec3 view) {
+  float towardSun=max(0.,dot(-view,uSun));
+  float front=.62*max(0.,facing);
+  float through=(.34+.23*towardSun*towardSun)*max(0.,-facing);
+  return vec3(.78,.89,.83)*(front+through+.055);
+}
+void main() {
+  #ifdef REFLECT_PASS
+  if(vP.y<uClip-.025||(vSurface.b>0.&&vP.y<uClip+.025))discard;
+  #endif
+  vec3 n=normalize(vN)*(gl_FrontFacing?1.:-1.);
+  vec3 view=normalize(cameraPosition-vP);
+  float dist=length(cameraPosition-vP);
+  float layer=vPigment.a,fx=vSurface.a;
+  bool leaf=fx==3.||fx==13., masonry=fx==4.||fx==11., lower=fx==2., water=fx==12.;
+  bool horizontal=(fx==1.||lower||fx==9.||water)&&n.y>.95;
+  vec4 texel=texture(tAlbedo,vec3(vUV,layer));
+  #ifdef CUTOUT
+    if(texel.a<.42)discard;
+  #endif
+  vec3 rgb=texel.rgb*vPigment.rgb;
+  float rough=vSurface.r,metal=vSurface.g;
+  vec3 gi=incident(vP,n)*uGI;
+  float rain=uClimate.y;
+  float outside=0.;
+  if(uClimate.w>.001||rain>.001){
+    float top=coverAt(vP.xz+n.xz*.052);
+    outside=smoothstep(-.097,-.015,vP.y-top);
+    if(abs(n.y)<.7)outside=max(outside,.79*smoothstep(-.19,.0,vP.y-coverAt(vP.xz+n.xz*.61)));
+  }
+  float filmWater=outside*uClimate.w;
+  float lightFacing=dot(n,uSun);
+  float direct=sunVisibility(vP,leaf?uSun:n,abs(lightFacing));
+  if(uDynamic>0.){
+    vec3 uvz=(uDynamicMatrix*vec4(vP+(uSun*.45+n*1.1)*uDynamic,1.)).xyz;
+    if(all(lessThan(abs(uvz-.5),vec3(.5))))direct=min(direct,texture(tDynamic,uvz));
+  }
+  float visible=mix(1.,direct,uShadows);
+  #ifdef REFLECT_PASS
+  vec3 facing=leaf?leafResponse(lightFacing,view):vec3(max(0.,lightFacing));
+  vec3 col=sq(rgb)*(gi+uEnergy*facing*visible)*(1.-.26*filmWater);
+  if(fx==6.)col+=sq(rgb)*4.;
+  if(fx==14.)col+=sq(rgb)*uLamps;
+  fragColor=vec4(packLight(col),1.);
+  #elif defined(PANE)
+  // Two thin air/glass interfaces. The reflected field is parallax
+  // corrected in the same room as the observer. Vary opacity along the
+  // retaining seals and in thin vertical tracks left by rain.
+  vec2 st=vec2(dot(vP.xz,vec2(n.z,-n.x)),vP.y);
+  if(abs(n.y)>.94)st=vP.xz;
+  vec3 scuffs=texture(tWeather,st*.28).rgb;
+  vec3 streaks=texture(tWeather,st*vec2(.73,.074)).rgb;
+  vec2 border=min(vUV,1.-vUV)/max(fwidth(vUV),vec2(.0001));
+  float seal=min(border.x,border.y)*max(.0001,length(fwidth(vP))*.54);
+  float edge=1.-smoothstep(.0,.08,seal+.047*(scuffs.b-.5));
+  float dirt=smoothstep(.34,.79,dot(streaks,vec3(.11,.33,.18))+dot(scuffs,vec3(.10,.09,.19))+.25*edge);
+  vec3 gn=normalize(n+vec3(scuffs.b-.5,scuffs.g-.5,streaks.g-.5)*(.012+.026*dirt));
+  float beads=0.;
+  if(rain>.001&&dist<14.){
+    float exposed=max(outside,smoothstep(-.17,.0,vP.y-coverAt(vP.xz-n.xz*.82)));
+    vec2 g=st*vec2(13.,2.8);
+    float lane=floor(g.x);
+    float rate=.58+.35*sin(lane*13.);
+    float phase=fract(g.y+uTime*rate+sin(lane*16.58)*87.);
+    float across=fract(g.x)-.48-.12*sin(g.y*7.+lane*5.)-.09*sin(g.y*12.7+lane);
+    vec2 drop=vec2(across,4.7*(phase-.26));
+    float line=smoothstep(.22,.37,phase)*(1.-smoothstep(.38,.93,phase))*exp(-abs(across)*29.);
+    float bead=1.-smoothstep(.032,.118,length(drop));
+    beads=(line*.4+bead)*rain*exposed*(1.-smoothstep(4.,14.,dist))*smoothstep(-.71,.26,sin(lane*47.6));
+    gn=normalize(gn+(vec3(n.z,0.,-n.x)*across+vec3(0.,drop.y,0.))*beads*2.85);
+  }
+  float fresnel=.058+.83*pow(1.-sat(dot(view,gn)),5.)+.29*beads;
+  float film=.022+dirt*(.12+rough*.38)+.12*edge;
+  float opacity=fresnel+(1.-fresnel)*film;
+  vec3 ray=reflect(-view,gn);
+  vec3 reflectedPart=localReflection(vP,ray,.04+rough*(.35+.74*dirt));
+  reflectedPart+=uEnergy*visible*pow(max(0.,dot(ray,uSun)),1100.)*1.1;
+  vec3 paint=vPigment.rgb;
+  vec3 scattered=(gi*.66+uEnergy*(.035+.045*abs(lightFacing))*visible)*mix(vec3(.71),paint,.65);
+  if(uFlash>.001){
+    vec3 d=uTorch-vP;
+    float cone=smoothstep(.815,.989,dot(-normalize(d),uAim));
+    scattered+=vec3(.52,.67,.81)*uFlash*cone*4./(3.83+dot(d,d));
+  }
+  vec3 radiance=fresnel*reflectedPart+film*(1.-fresnel)*scattered+gi*beads*.44;
+  fragColor=vec4(packLight(radiance/opacity),opacity);
+  #ifdef INSPECT
+    inspection=uChannel==5?vec4(visualize(fresnel*reflectedPart),min(1.,opacity*2.7)):vec4(0.);
+  #endif
+  #else
+  // Finite-radius visibility is shared across all lighting states. Static
+  // props carry occlusion in the otherwise unused component of lightUV.
+  float occlusion=vLM.x>0.?textureLod(tContact,vec2(vLM.x,vLM.y*uContactScale),0.).r:(vLM.y<.5?vLM.y*2.:0.);
+  float local=sat(occlusion*uAO);
+  float accessibility=max(.092,1.-local*(1.55-.55*local));
+  vec3 geometric=n;
+  // A subpixel sliver of iron at grazing incidence can catch an entire
+  // solar highlight. Limit its energy using the pixel footprint in metres.
+  vec3 footprint=fwidth(vP);
+  float area=dot(footprint,footprint);
+  if(fx==5.)glintLimit=clamp(.00188/(area+.0001),.027,16.);
+  vec2 weatherUV=vec2(vP.x+vP.z*.39,vP.z+vP.x*.21+vP.y*.87);
+  if(abs(n.y)<.8)weatherUV=vec2(vP.x+vP.z+vP.y*.034,vP.y+.07*vP.z);
+  vec3 weather=texture(tWeather,weatherUV*.126).rgb;
+  vec3 grit=texture(tWeather,weatherUV*.386+vec2(.41,.21)).rgb;
+  vec3 relief=texture(tRelief,vec3(vUV,max(0.,vRelief))).xyz;
+  float bump=vRelief<0.?0.:1.;
+  if(fx==8.)bump=.12;
+  if(fx==10.)bump=.33;
+  vec2 slopes=(relief.xy*2.-1.)*bump;
+  n=microNormal(geometric,slopes);
+  float height=mix(.5,relief.b,step(0.,vRelief));
+  float chip=smoothstep(.56,.81,grit.y*.72+weather.r*.35+grit.z*.24);
+  if(masonry){
+    float plinth=1.-smoothstep(.0,1.48+weather.g*1.6,vP.y+.3);
+    vec2 streakUV=weatherUV*vec2(.225,.029);
+    vec2 stain=texture(tWeather,streakUV).rg;
+    float mark=smoothstep(.48,.79,weather.r*.46+stain.y*.34+grit.z*.31+.12*plinth);
+    float grime=clamp(.17+plinth*.33+mark*.48+chip*.2-.11*height,0.,.86);
+    rgb*=mix(vec3(1.12,1.10,1.07),vec3(.38,.34,.29),grime);
+    if(fx==11.){
+      rgb*=mix(vec3(1.),vec3(.39,.50,.29),smoothstep(.53,.9,stain.r*.55+weather.g*.32+grit.z*.33)*plinth);
+    }
+    rough+=.27*grime;
+  } else if(fx==5.||fx==10.){
+    float oxide=(1.-smoothstep(.22,.62,height))*(fx==5.?1.:.53*chip);
+    rough=mix(rough,.85,oxide);
+    metal*=1.-oxide*.84;
+    rgb=mix(rgb,vec3(.39,.205,.078)*(.7+grit.b),oxide*.37);
+  } else if(fx==7.) {
+    rgb*=.77+.34*weather.b;
+  } else if(fx==9.) {
+    rgb*=mix(vec3(.48,.53,.27),vec3(1.14,1.01,.92),smoothstep(.35,.68,weather.r));
+  }
+  // A thin dark film reaches exposed stone and leaves first. Puddles
+  // then expand along the same low spots used by the CPU water field.
+  rgb*=1.-filmWater*(leaf?.063:.145);
+  rough=mix(rough,max(.12,rough*.43),filmWater*.84);
+  float wet=0.;
+  vec2 ripple=vec2(0.);
+  if(horizontal&&water){
+    vec2 waves=texture(tWeather,vP.xz*vec2(.085,.18)+uTime*vec2(.014,.007)).gb;
+    waves+=texture(tWeather,vP.zx*vec2(.055,.107)-uTime*vec2(.007,.013)).gb;
+    ripple=(waves-1.)*.012;
+    n=normalize(vec3(ripple.x,1.,ripple.y));
+    wet=uRain*vSurface.b;
+    rough=.12;
+  }else if(horizontal) {
+    float soil=weather.r*.4+weather.g*.29+grit.r*.22+grit.b*.18+(1.-height)*.09;
+    if(fx!=9.)rgb*=mix(vec3(1.06,1.035,1.),vec3(.32,.276,.215),smoothstep(.38,.8,soil));
+    vec2 poolUV=vec2(vP.x+.27*vP.z,vP.z-vP.x*.16)*.083;
+    vec3 tide=texture(tWeather,poolUV+vec2(.2,.07)).rgb;
+    float level=.59*tide.r+.24*tide.g+.13*grit.y+.08*grit.b+.075*height;
+    float edge=(lower?.577:(fx==9.?.712:.655))-filmWater*(fx==9.?.142:.104);
+    wet=uRain*vSurface.b*smoothstep(edge-.025,edge+.042,level);
+    float damp=smoothstep(edge-.15,edge+.04,level);
+    rgb*=1.-damp*.37;
+    vec2 waves=texture(tWeather,vP.xz*.19+uTime*vec2(.002,.003)).gb-.5;
+    ripple=(clamp(slopes,-.8,.8)*(.017-.014*wet)+waves*(lower?.0072:.005)+.003*(grit.xy-.5));
+    n=normalize(mix(n,normalize(vec3(ripple.x,1.,ripple.y)),wet*.993));
+    rough=mix(rough,.115,wet);
+  }
+  float spray=0.;
+  if(horizontal&&outside*rain>.001&&wet>.025&&dist<21.){
+    float energy=outside*wet*rain*(1.-smoothstep(8.,21.,dist));
+    vec3 waves=impact(vP.xz*2.31,uTime*1.824)+impact(vP.xz*3.47+11.52,uTime*2.43);
+    vec2 tilt=waves.xy*(.146*energy);
+    spray=waves.z*energy;
+    n=normalize(n+vec3(tilt.x,0.,tilt.y));
+    vec2 axis=uCamera[0].xz;
+    ripple+=vec2(dot(tilt,axis),dot(tilt,vec2(axis.y,-axis.x)))*.129;
+    ripple+=vec2(grit.rg-.5)*energy*.019;
+  }
+  if(uImpacts>0&&wet>.012) {
+    vec2 wave=disturbance(vP)*wet;
+    n=normalize(n+vec3(wave.x,0.,wave.y));
+    vec2 axis=uCamera[0].xz;
+    ripple+=vec2(dot(wave,axis),dot(wave,vec2(axis.y,-axis.x)))*.32;
+  }
+  rough=clamp(rough+(grit.b-.5)*.11,.095,1.);
+  vec3 albedo=pow(max(rgb,vec3(0.)),vec3(2.2));
+  vec3 diffuse=albedo*(1.-metal*.9);
+  vec3 f0=mix(vec3(.034),albedo,metal);
+  float ao=vRelief<0.?1.:mix(.62,1.05,smoothstep(.11,.6,height));
+  vec3 color=gi*vec3(.86,.95,1.23)*(diffuse+.45*f0)*(ao*accessibility*(.9+.2*weather.b));
+  vec3 response=leaf?albedo*leafResponse(lightFacing,view)
+                    :brdf(n,view,uSun,diffuse,f0,rough)*smoothstep(-.16,.025,lightFacing);
+  vec3 sunlight=response*uEnergy*visible;
+  color+=sunlight;
+  vec3 reflectedPart=vec3(0.);
+  if(fx==6.)color+=albedo*2.5;
+  if(fx==14.)color+=albedo*uLamps;
+  if(uRoomCount>0&&!horizontal&&!leaf&&rough<.69){
+    float facing=sat(dot(n,view));
+    vec3 specColor=f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-facing,5.);
+    float weight=(1.-smoothstep(.21,.69,rough))*(.36+.44*metal);
+    vec3 reflectedLight=localReflection(vP,reflect(-view,n),rough);
+    reflectedPart=specColor*reflectedLight*(weight*ao*accessibility);
+    color+=reflectedPart;
+  }
+  if(uFlash>.001){
+    vec3 d=uTorch-vP;
+    float d2=max(dot(d,d),.03);
+    vec3 l=d*inversesqrt(d2);
+    float cone=dot(-l,uAim);
+    float pen=smoothstep(.81,.951,cone);
+    float center=smoothstep(.92,.997,cone);
+    vec4 c=uTorchMatrix*vec4(vP+n*.009,1.);
+    vec3 st=c.xyz/max(.001,c.w);
+    vec3 cp=st-vec3(0.,0.,.00032+.00045*(1.-sat(dot(l,n))));
+    vec2 spread=vec2(1.13,.53)/vec2(textureSize(tTorch,0));
+    float visibility=.4*texture(tTorch,cp)+.15*(
+      texture(tTorch,cp+vec3(spread,0.))+texture(tTorch,cp-vec3(spread,0.))+
+      texture(tTorch,cp+vec3(spread.y,-spread.x,0.))+texture(tTorch,cp-vec3(spread.y,-spread.x,0.)));
+    float corona=exp(-abs(cone-.954)*240.)*.062+.052*exp(-abs(cone-.895)*280.);
+    float brightness=(pen*.56+center*.44+corona)*visibility;
+    color+=brdf(n,view,l,diffuse,f0,rough)*vec3(.705,.884,1.08)*brightness*uFlash*46./(3.83+d2);
+  }
+  for(int i=0;i<uLightCount;i++) {
+    vec3 d=uPoints[i].xyz-vP;
+    float d2=dot(d,d),r=uPoints[i].w;
+    if(d2<r*r){
+      float a=1.-d2/(r*r);
+      color+=brdf(n,view,d*inversesqrt(max(d2,1.e-7)),diffuse,f0,rough)*uColors[i]*(a*a/(.3+d2));
+    }
+  }
+  vec2 gaps=abs(uPlanes-vP.y);
+  if(horizontal&&wet>.008&&min(gaps.x,gaps.y)<.029){
+    vec3 reflection=reflected(gaps.y<gaps.x,ripple);
+    float fresnel=water?.33+.65*pow(1.-sat(dot(view,n)),2.2):.073+.88*pow(1.-sat(dot(view,n)),3.45);
+    color=mix(color,reflection,wet*fresnel);
+    reflectedPart=reflection*wet*fresnel;
+  }
+  color+=spray*gi*vec3(.17,.21,.25);
+  color*=1.-.72*local*local;
+  #ifdef INSPECT
+    vec3 channel=visualize(gi);
+    if(uChannel==1)channel=rgb;
+    if(uChannel==2)channel=n*.5+.5;
+    if(uChannel==3)channel=visualize(sunlight);
+    if(uChannel==4)channel=vec3(visible);
+    if(uChannel==5)channel=visualize(reflectedPart);
+    if(uChannel==6)channel=vec3(rough);
+    if(uChannel==7)channel=(vLM.x>0.?vec3(.39,.92,.84):vec3(1.,.51,.22))*(.21+visualize(gi)*.94);
+    if(uChannel==8)channel=vec3(1.-accessibility);
+    inspection=vec4(channel,1.);
+  #endif
+  // History based on camera motion cannot track independently moving
+  // models. Keep their coverage in the existing scene alpha channel.
+  float stable=vLM.x==0.&&vLM.y>.5?0.:1.;
+  fragColor=vec4(packLight(color),stable);
+  #endif
+}

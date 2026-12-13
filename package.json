@@ -1,0 +1,51 @@
+{
+  "name": "tea-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "engine": "npm run check && node tools/sdk.mjs",
+    "starter": "npm run engine && node tools/starter.mjs",
+    "test:starter": "node tools/check-starter.mjs",
+    "test:guide": "node tools/check-guide.mjs",
+    "test:native": "npm run bake -- --compile && npm test",
+    "test": "tsx --test tests/*.test.ts",
+    "bake": "node tools/bake.mjs",
+    "build": "npm run check && node tools/notices.mjs --game && vite build",
+    "cook": "tsx tools/cook.ts",
+    "relight": "npm run cook && npm run bake -- meridian",
+    "format": "prettier --write src examples tests tools index.html minimal.html vite.config.ts tsconfig.json package.json",
+    "verify": "npm run test:native && npm run build && npm run test:example && npm run starter && npm run test:starter && npm run test:guide",
+    "test:example": "node tools/check-example.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/cormorant-garamond": "^5.3.1",
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "fflate": "0.8.4",
+    "meshoptimizer": "1.3.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/three": "0.187.0",
+    "playwright": "1.66.0",
+    "prettier": "3.10.2",
+    "sharp": "0.35.6",
+    "tsx": "4.23.15",
+    "typescript": "~5.9.3",
+    "vite": "7.3.8"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "description": "A code-first WebGL 2 game engine with baked indirect lighting, dynamic skies and a C++ light solver.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iotacb/TeaEngine.git"
+  }
+}

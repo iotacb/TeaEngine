@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <link rel="icon" href="data:," />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>First frame · TeaEngine</title>
+    <style>
+      body {
+        margin: 0;
+        background: #151513;
+        color: #fff;
+        font: 16px system-ui;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100dvh;
+      }
+      output {
+        position: fixed;
+        bottom: 2rem;
+        left: 2rem;
+        text-shadow: 0 1px 5px #000;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="A changing sky above a brass armillary sphere"></canvas>
+    <output>Opening Meridian…</output>
+    <script type="module" src="./examples/minimal.ts"></script>
+  </body>
+</html>
