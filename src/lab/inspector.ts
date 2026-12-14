@@ -13,6 +13,7 @@ import {
   type AssetReader,
 } from '../engine/index'
 import { clamp } from '../engine/math'
+import logo from '../../assets/TeaEngine-dark.svg'
 import shell from './inspector.html?raw'
 import style from './lab.css?inline'
 import { LookEditor } from './look-editor'
@@ -76,6 +77,7 @@ export async function inspectWorld(options: InspectorOptions) {
   const css = document.createElement('style')
   css.textContent = style
   root.innerHTML = shell
+  root.querySelector<HTMLImageElement>('.brand img')!.src = logo
   root.prepend(css)
   document.body.appendChild(root)
   const view = el<HTMLCanvasElement>('view'),

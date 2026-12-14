@@ -30,6 +30,7 @@ While playing, `await r.setDayCycle(0)` holds the current time. Use `await r.set
 
 ## Make it yours
 
+- To change the browser tab icon, replace `public/assets/TeaEngine-favicon.svg` in the extracted project or edit the icon links in `index.html` and `lab.html`.
 - Change the rules, camera, audio or controls in `main.ts`. Vite reloads these changes.
 - Edit `level.ts` to change the geometry, material descriptions, chime positions, sky or sun. Run `npm run relight` to regenerate the textures, world and lighting. This step requires a C++17 compiler. Use Visual Studio C++ Build Tools, clang++ or g++.
 - `npm run quick` makes a fast draft. `npm run build` type-checks and writes a site to `dist`. Serve that directory over HTTP or HTTPS.

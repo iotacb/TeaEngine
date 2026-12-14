@@ -65,13 +65,12 @@ svg {
 }
 .title {
   display: flex;
-  gap: 13px;
+  gap: 12px;
   align-items: center;
 }
-.title svg {
-  width: 47px;
-  height: 45px;
-  stroke-width: 1.9;
+.title img {
+  height: auto;
+  filter: drop-shadow(0 2px 4px #0006);
 }
 h1 {
   font:
@@ -179,7 +178,12 @@ button[hidden],
   header {
     padding-top: max(14px, env(safe-area-inset-top));
   }
-  .title svg,
+  .title {
+    gap: 7px;
+  }
+  .title img {
+    width: 36px;
+  }
   .tools button:not(#reset) svg {
     display: none;
   }
@@ -218,6 +222,15 @@ button[hidden],
   }
 }
 @media (max-width: 370px) {
+  .title img {
+    width: 30px;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  .tools button {
+    padding: 0 7px;
+  }
   nav button {
     font-size: 10px;
   }

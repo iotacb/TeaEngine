@@ -1,4 +1,9 @@
-# TeaEngine
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/TeaEngine-dark.svg">
+    <img alt="TeaEngine" src="assets/TeaEngine.svg" width="262">
+  </picture>
+</h1>
 
 TeaEngine is a TypeScript game engine for WebGL 2. Build a level in code, bake the indirect light on your development machine, then walk through it in a browser. Sunlight, shadows, fog, reflections, weather and moving objects update as you play.
 

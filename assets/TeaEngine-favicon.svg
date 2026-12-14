@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 0 136 136" width="136" height="136" role="img" aria-label="TeaEngine">
+  <title>TeaEngine</title>
+  <g id="mark">
+    <path fill="#00523E" d="M0 30 64 1 128 30V58L94 74V121L64 136 34 121V74L0 58Z"/>
+    <path fill="#00A256" d="M0 30 64 1V136L34 121V74L0 58Z"/>
+    <path fill="#00DD68" d="M0 30 64 0 128 30 64 60Z"/>
+    <path fill="#fff" d="M41 45C42 21 61 16 89 15C84 39 65 44 41 45Z"/>
+  </g>
+</svg>

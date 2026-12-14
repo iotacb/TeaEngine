@@ -17,6 +17,7 @@ const file = name => join(cwd, name)
 const write = (name, object) => writeFileSync(file(name), JSON.stringify(object, null, 2) + '\n')
 mkdirSync(file('vendor'), { recursive: true })
 cpSync(bundle, file(vendor))
+cpSync('assets/TeaEngine-favicon.svg', file('public/assets/TeaEngine-favicon.svg'))
 notices(file('public'))
 const docs = ['LICENSE', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md', 'docs/water.md']
 for (const path of docs) cpSync(path, file(path))

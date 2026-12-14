@@ -75,15 +75,8 @@ header {
   gap: 12px;
   text-shadow: 0 1px 5px #000b;
 }
-.brand svg {
-  width: 26px;
-  height: 26px;
-  color: var(--mark);
-}
-.brand b {
-  font-weight: 620;
-  font-size: 17px;
-  letter-spacing: -0.03em;
+.brand img {
+  filter: drop-shadow(0 1px 5px #0009);
 }
 .brand span {
   border-left: 1px solid #fff6;
