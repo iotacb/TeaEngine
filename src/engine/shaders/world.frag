@@ -59,9 +59,16 @@ vec3 incident(vec3 p,vec3 n) {
   }
   return light;
 }
+uniform vec3 uShadowExtent;
+// Expected depth change along the receiving plane in shadow coordinates.
+// Both the compact cross and the solar disc must follow this slope.
+vec2 receiverSlope(vec3 n){
+  vec3 axes=mat3(uLightMatrix)*n;
+  float cosine=dot(n,uSun);
+  return axes.xy*uShadowExtent.xy*uShadowExtent.xy/(max(.085,abs(cosine))*uShadowExtent.z)*sign(cosine);
+}
 #ifdef SOLAR_TAPS
 uniform sampler2D tBlockers;
-uniform vec3 uShadowExtent;
 uniform float uPhase;
 // A finite sun is a disc of directions around the central shadow ray.
 // Estimate the nearest solid layer from the red channel already attached
@@ -69,11 +76,7 @@ uniform float uPhase;
 // penumbra width. Actual visibility is still compared at full depth.
 float discVisibility(vec3 c, vec3 n, float center){
   vec2 invSpan=1./uShadowExtent.xy;
-  vec3 axes=mat3(uLightMatrix)*n;
-  // Plane depth gradient in the shadow projection. Referencing the
-  // receiver plane avoids acne when broad filters meet a grazing floor.
-  float cosine=dot(n,uSun);
-  vec2 slope=axes.xy*uShadowExtent.xy*uShadowExtent.xy/(max(.085,abs(cosine))*uShadowExtent.z)*sign(cosine);
+  vec2 slope=receiverSlope(n);
   float phase=fract(uPhase+52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853;
   vec2 axis=vec2(cos(phase),sin(phase));
   const mat2 turn=mat2(-.73737,.67549,-.67549,-.73737);
@@ -107,7 +110,15 @@ float discVisibility(vec3 c, vec3 n, float center){
 float sunVisibility(vec3 p,vec3 n,float cosine) {
   vec3 c=(uLightMatrix*vec4(p+n*(.004+.014*(1.-cosine)),1.)).xyz;
   if(any(greaterThan(abs(c.xy-.5),vec2(.5))))return 1.;
-  c.z-=.000055+.000085*(1.-cosine);
+  float bias=.000055+.000085*(1.-cosine);
+  #if !defined(REFLECT_PASS) && !defined(SOLAR_TAPS)
+  // Each hardware comparison covers four texels with different
+  // depths. Account for the plane within that footprint as well.
+  vec2 slope=receiverSlope(n);
+  float range=uShadowTexel*dot(abs(slope),vec2(1.));
+  bias=max(bias,min(.67*range,.08/uShadowExtent.z));
+  #endif
+  c.z-=bias;
   float s=texture(tShadow,c);
   #ifdef REFLECT_PASS
   return s;
@@ -115,10 +126,12 @@ float sunVisibility(vec3 p,vec3 n,float cosine) {
   return discVisibility(c,n,s);
   #else
   vec2 k=vec2(1.05,.42)*uShadowTexel*min(1.55,.62+uSoftness);
-  s+=texture(tShadow,c+vec3(k,0.));
-  s+=texture(tShadow,c-vec3(k,0.));
-  s+=texture(tShadow,c+vec3(k.y,-k.x,0.));
-  s+=texture(tShadow,c-vec3(k.y,-k.x,0.));
+  vec3 a=vec3(k,dot(k,slope));
+  vec3 b=vec3(k.y,-k.x,dot(vec2(k.y,-k.x),slope));
+  s+=texture(tShadow,c+a);
+  s+=texture(tShadow,c-a);
+  s+=texture(tShadow,c+b);
+  s+=texture(tShadow,c-b);
   return .2*s;
   #endif
 }

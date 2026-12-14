@@ -109,6 +109,7 @@ Browser
 | Local lights | Static lamp shadows and diffuse bounces in charts and probes | Eight unshadowed point slots, a camera light, and visible emissive materials |
 | Actors | Local mesh templates and surrounding probe field | Transforms, bounds, visibility, picking, direct shadows and reflections |
 | Wet materials | Eligible floor geometry, reflection heights and room volumes | View-dependent reflections, rain wetness and disturbances |
+| Simulated water | Basin bed, rock geometry, walls, colliders and optional mirror heights | Surface displacement, sampled heights, wakes, foam, rainfall and 3D waterfall flow |
 | Weather | Shelter coverage and optional overcast lighting state | Forecast blending, droplets, wind, wetting and drying, lightning and delayed thunder events |
 | Movement | Static collider list | Walker integration and game-owned rules. Navigation computes paths from the collider map. |
 
@@ -243,6 +244,12 @@ This starts at 16:30 with a full day every five simulation minutes. Later, on a 
 **Loading strategy.** Start on one authored sky for a lightweight opening. If the first action immediately moves time, consider `await r.environment.prepare()` during the loading screen. A dynamic timeline packs irradiance and probes for all skies. Rain also needs the static shelter data. Test your largest timeline on the lowest-memory target. A precise chapter deadline belongs in the rules module. Clock hour wraps at midnight and a user may seek past a trigger.
 
 ### Water, air and visibility
+
+The [water guide](water.md) walks through a working Sun Court puddle, then covers pools, boat contacts, surf and waterfalls. The **Interactive water** section of the engine reference lists the options and limits.
+
+For moving water, build the bottom and sides, leave the waterline open and create a surface with `r.water.add({ center: [0, 0, 0], size: [10, 12], depth: 0.4 })` after loading. Match the mirror to the waterline. Use `contains` to shape a puddle or exclude a pillar. The renderer steps the grid and applies exposed rain. Keep player movement, collision and swimming rules in the game. For a beach, use an ocean with a `seabed(x,z)` function that matches the sand mesh and walking colliders. The source checkout's Tidewater example at `/water.html` demonstrates all six cases.
+
+For a boat, sample `heightAt(x,z)` at several hull points for pitch and roll. Call `push(point,velocity,normal,radius,dt)` on each side of the bow to raise a wave where the hull meets the water. Use a submerged world point, its horizontal velocity in metres per second and an outward XZ normal. Call `wake(x,z,vx,vz,width,dt)` at the stern for propeller wash.
 
 - **Reflections.** Put horizontal shiny receivers at heights in `mirrors`. Use a positive `wet` and `FX.floor` for intermittent water, `FX.pool` for pool surfaces or `FX.water` for continuous water. Match heights precisely. Place room capture positions within their bounding volumes, away from walls. Check both ends of a hallway and a grazing view through a doorway. Call `r.water.disturb([x,y,z])` at foot level for steps and `r.water.clear()` on reset.
 - **Shelter.** Static opaque roofs and glass block the top-down rain field. Openings must exist in the mesh. Actor templates, cutouts and decals do not create roofs. Sample `r.environment.shelter?.exposure(x,y,z)` at head height. The field can be absent until precipitation is requested. It cannot represent a moving umbrella or sideways wind through a window.

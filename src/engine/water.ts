@@ -1,6 +1,7 @@
 import { Vector4 } from 'three'
 import { clamp } from './math'
 import { FX, type V3, type WorldData } from './types'
+import { WaterSurface, type WaterOptions } from './water-surface'
 
 type Noise = { data: ArrayLike<number>; width: number; height: number }
 const lifetime = 1.48
@@ -33,9 +34,28 @@ function sample(tex: Noise, u: number, v: number, channel: number) {
   )
 }
 
-/** Foot strikes, falling drops and small moving objects can disturb puddles.
- * Only active waves cost fragment work. The queue is bounded on every tier. */
+/** Dispatch impacts to simulated water or the bounded wet-material queue. */
 export class WaterField {
+  private readonly bodies = new Set<WaterSurface>()
+  get surfaces(): ReadonlySet<WaterSurface> {
+    return this.bodies
+  }
+  add(options: WaterOptions) {
+    const surface = new WaterSurface(options)
+    this.bodies.add(surface)
+    return surface
+  }
+  remove(surface: WaterSurface) {
+    return this.bodies.delete(surface)
+  }
+  private contact([x, y, z]: V3) {
+    for (const body of this.bodies) {
+      if (y < body.level - body.depth - 0.02 || y > body.level + body.swell + Math.min(body.depth, 0.65) + 0.05)
+        continue
+      const height = body.heightAt(x, z)
+      if (height !== undefined && y <= Math.max(body.level, height) + 0.05) return body
+    }
+  }
   rainWetness = 0
   exposedAt?: (x: number, y: number, z: number) => boolean
   readonly fronts = Array.from({ length: capacity }, () => new Vector4())
@@ -50,7 +70,10 @@ export class WaterField {
   }
 
   /** Wetness in the range [0,1] at a point on a horizontal reflecting patch. */
-  wetness([x, y, z]: V3) {
+  wetness(point: V3) {
+    return this.contact(point) ? 1 : this.materialWetness(point)
+  }
+  private materialWetness([x, y, z]: V3) {
     for (const { bounds: b, plane, wet = 1, fx } of this.world.receivers) {
       if (x < b[0] || x > b[3] || y < b[1] - 0.02 || y > b[4] + 0.02 || z < b[2] || z > b[5]) continue
       if (fx === FX.water) return wet
@@ -69,7 +92,12 @@ export class WaterField {
   }
   /** Return local wetness so one event can inform both sound and visuals. */
   disturb(point: V3, strength = 1) {
-    const wet = this.wetness(point)
+    const surface = this.contact(point)
+    if (surface) {
+      if (strength > 0) surface.disturb(point[0], point[2], strength, 0.29, 0.11 * strength)
+      return 1
+    }
+    const wet = this.materialWetness(point)
     if (wet > 0.04 && strength > 0) {
       if (this.count === capacity) this.impacts.shift()
       this.impacts.push({ point: [...point], strength: Math.min(strength, 3) * Math.sqrt(wet), age: 0 })
@@ -77,7 +105,8 @@ export class WaterField {
     return wet
   }
   /** @internal Reuse the same uniform arrays every frame. */
-  advance(dt: number) {
+  advance(dt: number, rain = 0) {
+    for (const surface of this.bodies) surface.advance(dt, rain, this.exposedAt)
     for (const wave of this.impacts) wave.age += dt
     while (this.count && this.impacts[0].age >= lifetime) this.impacts.shift()
     for (let i = 0; i < this.count; i++) {
@@ -88,6 +117,7 @@ export class WaterField {
     }
   }
   clear() {
+    for (const surface of this.bodies) surface.clear()
     this.impacts.length = 0
   }
 }

@@ -17,7 +17,8 @@
     "build": "npm run check && node tools/notices.mjs --game && vite build",
     "cook": "tsx tools/cook.ts",
     "relight": "npm run cook && npm run bake -- meridian",
-    "format": "prettier --write src examples tests tools index.html minimal.html vite.config.ts tsconfig.json package.json",
+    "relight:water": "tsx examples/water/level.ts && npm run bake -- water",
+    "format": "prettier --write src examples tests tools index.html minimal.html water.html vite.config.ts tsconfig.json package.json",
     "verify": "npm run test:native && npm run build && npm run test:example && npm run starter && npm run test:starter && npm run test:guide",
     "test:example": "node tools/check-example.mjs"
   },

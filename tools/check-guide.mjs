@@ -1,5 +1,5 @@
-/** Compile and open the documentation example straight from the bundled
- * README. Run after test:starter so the project has its local dependencies. */
+/** Compile and open the examples from the bundled guides.
+ * Run after test:starter so the project has its local dependencies. */
 import { readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -111,8 +111,6 @@ try {
     'tsconfig.json',
     'vite.config.ts',
     'index.html',
-    'lab.html',
-    'lab.ts',
     'sun-court-look.json',
     'public',
   ])
@@ -122,6 +120,27 @@ try {
   const names = ['relay.ts', 'relay.test.ts', 'main.ts']
   assert.equal(sources.length, names.length)
   names.forEach((name, i) => writeFileSync(join(relay, name), sources[i][1]))
+
+  // Use the starter's second Vite entry for the water walkthrough. Keep the
+  // original Sun Court controls, footstep events and restart logic intact.
+  const water = readFileSync(join(project, 'docs/water.md'), 'utf8')
+  const steps = [...water.matchAll(/^```ts\r?\n([\s\S]*?)^```/gm)].map(match => match[1])
+  assert.equal(steps.length, 6)
+  const [puddle, wading, ...recipes] = steps
+  const starter = readFileSync(join(project, 'main.ts'), 'utf8')
+  assert.ok(starter.includes('player.update(dt, command)') && starter.includes('runtime.start()'))
+  writeFileSync(
+    join(relay, 'water.ts'),
+    starter.replace('player.update(dt, command)', wading).replace('runtime.start()', puddle + '\nruntime.start()'),
+  )
+  writeFileSync(
+    join(relay, 'lab.html'),
+    readFileSync(join(project, 'index.html'), 'utf8').replace('./main.ts', './water.ts'),
+  )
+  writeFileSync(
+    join(relay, 'water-recipes.ts'),
+    "import type { TeaRenderer } from '@tea-engine/core'\ndeclare const r: TeaRenderer\n" + recipes.join('\n'),
+  )
 
   // The playbook contains typed fragments for the existing author and player.
   // Compile them together against the public package without bundling Node modules.
@@ -184,6 +203,30 @@ try {
     console.log(
       'Relay tutorial compiled, rejected wrong and repeated actions, completed and reset with keyboard and touch.',
     )
+
+    await game.goto(demo.resolvedUrls.local[0] + 'lab.html?inspect')
+    await game.waitForFunction(() => window.runtime?.time > 0)
+    assert.deepEqual(
+      await game.evaluate(() => {
+        const water = window.runtime.renderer.water
+        const [puddle] = water.surfaces
+        return [water.surfaces.size, puddle.contains(0, 2.4), puddle.contains(1.9, 3.8), puddle.foamAt(0, 2.4) > 0]
+      }),
+      [1, true, false, true],
+    )
+    await game.keyboard.press('r')
+    await game.waitForFunction(() => [...window.runtime.renderer.water.surfaces][0].foamAt(0, 2.4) === 0)
+    await game.keyboard.down('w')
+    await game.waitForFunction(() => {
+      const { x, z } = window.player
+      const [puddle] = window.runtime.renderer.water.surfaces
+      return z < 3.4 && puddle.foamAt(x, z) > 0
+    })
+    await game.keyboard.up('w')
+    await game.keyboard.press('r')
+    await game.waitForFunction(() => window.player.z === 5.7)
+    assert.deepEqual(issues, [])
+    console.log('Water guide compiled all recipes and verified the puddle mask, splash, wading and restart.')
   } finally {
     await demo.close()
   }

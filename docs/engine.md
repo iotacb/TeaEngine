@@ -124,6 +124,11 @@ input.onAction = code => {
   if (code === 'KeyF') r.flash = 1 - r.flash
 }
 player.onStep = p => { r.water.disturb([p.x, p.y, p.z]) }
+const puddle = r.water.add({
+  center: [0, 0.012, 2], size: [3, 2], depth: 0.02, resolution: 64,
+  contains: (x, z) => (x / 1.4) ** 2 + (z - 2) ** 2 < 0.94
+})
+puddle.disturb(0, 2, 2)
 const halo = r.actors.spawn('halo')
 halo.position.set(0, 1.6, 0)
 app.before = (seconds, dt) => {
@@ -330,7 +335,8 @@ To use the result in your own game, import the saved JSON in Vite with `import p
 | `r.resetHistory()`, `r.invalidate()` | Clear temporal state after a camera cut. Invalidate also refreshes static lighting caches. |
 | `r.actors.spawn(name)` | A transform group sharing its template’s geometry. Set position, rotation, scale, visibility, `casts`, `reflected` and `pickable`. Parent with `parent.add(child)`. |
 | `r.actors.pick(ray, maxDistance?)` | Closest actor bounds along a normalized Three.js ray. Check `CollisionMap.clear` for intervening static walls. `despawn` removes the actor and descendants. |
-| `r.water.wetness(point)`, `disturb(point, strength?)` | Estimate wetness at a foot or drop position. Disturb also emits a decaying wave on wet receivers. Up to six wavefronts are active. |
+| `r.water.wetness(point)`, `disturb(point, strength?)` | Query a foot or drop position and optionally make a wave. Simulated surfaces take priority. Wet materials retain their six wavefronts. |
+| `r.water.add(options)`, `remove(surface)`, `clear()` | Register a `WaterSurface`, detach one, or erase local disturbances across all surfaces. |
 | `r.stats`, `FrameMeter` | Resolution, HDR format, draw calls and triangles including auxiliary passes. Call `meter.add(elapsedMilliseconds, previousStats)` then `finish()` to report FPS and the 95th percentile frame time. |
 | `Walker` | Fixed 120 Hz walking with sliding, stairs, gravity and optional head motion. Use `place` for teleports. The optional `onStep` receives pose, running state and landing state. This controller uses static boxes and upright players. |
 | `Navigation` | Construct from a collision map and level bounds. `path(from, to)` finds a walkable multi-level A* route or returns an empty list. Positions are at foot height. |
@@ -352,3 +358,54 @@ All tiers combine a spatial edge filter with subpixel sampling over time. Compac
 Automatic mode starts at High on desktop and Compact on coarse pointers or low-memory devices. It bounds pixel count, averages frame intervals, temporarily lowers resolution and can reduce the render tier under sustained load. Resolution recovers slowly when there is headroom. It backs off when smaller frames do not improve presentation time. Explicit tiers use fixed render budgets. Texture dimensions are selected once at load time. Use `small: true` to force the 512² library or `compat: true` to exercise the encoded color path.
 
 For the smallest devices profile on the actual browser. A simulated viewport is useful for layout and input testing, but its graphics driver still runs on the host computer.
+
+### Interactive water
+
+Follow the [water guide](water.md) to add a puddle to Sun Court or connect a boat, beach or mountain stream to a surface. The Atrium above also includes a shallow puddle.
+
+The renderer owns a `WaterField` at `r.water`. Call `r.water.add(options)` once per body to register a `WaterSurface` for automatic simulation and rendering. Call `r.water.remove(surface)` when leaving the scene. The browser entry exports both classes, `WaterOptions`, `Waterfall`, `WaterfallSimulation` and `waterTerrain`.
+
+For a pool, author a visible bed and solid walls. Put a mirror at the resting waterline and leave that plane free of solid geometry. This example assumes a bed at Y = −0.6 and a lip three metres above the water.
+
+```js
+const pool = r.water.add({
+  center: [0, 0, 0], size: [8, 12], depth: 0.6,
+  resolution: 128, clarity: 2, swell: 0.015,
+  waterfalls: [{ lip: [0, 3, -5.8], width: 1.8, velocity: [0, 1.25], flow: 0.72, spacing: 0.115 }]
+})
+pool.prime(1)
+pool.disturb(1, 2, 1.5, 0.4, 0.3)
+```
+
+| Option or method | Behaviour |
+| --- | --- |
+| `center: [x,y,z]`, `size: [width,length]` | World metres. The grid covers X and Z. Center Y is the rest level. `depth` sets how far below it a foot can disturb water and limits local displacement. |
+| `resolution`, `speed`, `damping` | Use 8–384 cells along the longer axis, default 112. Ripple speed is in m/s, damping in inverse seconds. Smaller cells and faster waves require more fixed substeps. Reduce resolution or speed if the stability limit would exceed 480 Hz. |
+| `contains(x,z)` in options | Static wet footprint sampled at creation. Use dry cells for solid obstacles. A continuous wall must be thick enough to cover grid cells. Closed boundaries reflect ripples. |
+| `swell`, `direction` | Peak open-water amplitude in metres and main travel angle in radians from +X towards +Z. Twelve crossing waves travel at speeds set by their wavelengths. Both `heightAt` and the mesh use the same waves. Moving patches of wind add finer ripples to the reflections. |
+| `ocean: true`, `surface.follow(x,z)` | Extend swell to the far plane. Move the interactive grid with a boat or camera and preserve overlapping wakes. Call before adding wakes. Local disturbances dissipate at the border. Open water has no static mask. |
+| `seabed(x,z)` | Optional static bed elevation in world metres for an ocean. This selects four waves with a dominant breaker that steepens over the shallows. Use the same profile to author the sand and keep the breaking zone inside the interactive grid. See `examples/water/beach.ts` and `/water.html#shore`. |
+| `color`, `clarity` | Linear RGB scattering tint and transmission distance in metres. Refraction uses rendered bed depth. Match one of the world's two optional mirror heights within 25 mm for reflected geometry. Other elevations use sky reflections. |
+| `waterfalls` | Each outlet emits water across its `width` in metres, perpendicular to its initial XZ `velocity` in m/s. `lip` marks the bottom center of the outlet. `flow` is the supply in m³/s. It defaults to a stream 0.28 m deep. |
+| `surface.falls[i].flow`, `surface.prime(seconds)` | Set the rate to zero to stop the inlet while the water already in motion drains. Set a positive rate to restart. Simulate up to 30 seconds synchronously before the first draw with `prime`. |
+| `surface.heightAt(x,z)`, `contains(x,z)`, `foamAt(x,z)` | World elevation or `undefined` on dry land, wet membership and simulated surface foam from zero to one. Sample several positions to drive a floating prop. Exposed sand with lingering foam still returns `undefined`, `false` and `0` respectively. |
+| `surface.disturb(x,z,strength=1,radius=0.24,foam=0)` | Apply a local vertical impulse. Positive strength depresses the center. Radius is in metres. Returns false outside the interactive area or on dry land. Strong point impacts add a short spray of droplets and fine rings over the evolving wave grid. The most recent eight contacts retain this extra detail. |
+| `surface.push([x,y,z],[vx,vz],[nx,nz],radius,dt)` | Displace water with a moving face. Supply its current world point, horizontal velocity in m/s, outward XZ normal, radius in metres and elapsed seconds. Only the submerged part moving into water generates a crest, a trailing trough and, at speed, spray. The normal is normalized internally. |
+| `surface.wake(x,z,vx,vz,width,dt,strength=1)` | Emit a continuous trail at the current position from horizontal velocity in m/s, width in metres and elapsed seconds. Scale the trail with a positive strength or set it to zero to disable it. |
+| `r.water.surfaces`, `surface.clear()` | Iterate registered bodies or clear one grid, including its waterfalls and counters. Clearing preserves swell and source rates. Removing the last surface frees the extra render target on the next draw. |
+
+Basins have one height per cell and a fixed mean waterline. Games own buoyancy forces, obstacle masks, swimming and player collision. The renderer supports above-water views. Visible surfaces share one color and depth copy, and each grid has its own CPU simulation and texture. Keep small decorative wet patches on the cheaper material path.
+
+On beaches the grid records when shallow water last covered each sample, including local disturbances. A receding wave leaves scattered foam fixed to the sand for about two seconds. The wet sheen lasts about five seconds. Both fade on simulation time. `follow` preserves this history where the old and new grids overlap and samples the bed in newly exposed rows. `clear` removes the history.
+
+For a boat, call `surface.follow` on the ocean first, then sample the hull and apply contacts in `app.before`. For example, a bow moving towards negative Z at 4 m/s can call `surface.push([x, y, z], [0, -4], [0.6, -0.8], 0.75, dt)` on its right face. Use the opposite X normal at the left contact. Place the points below the waterline at their actual draft so they can lift clear of a wave. Include turn velocity at each point. Call `wake` separately at the stern for propeller wash. The Ocean and Sea demos show this in `examples/water/main.ts`.
+
+#### Water over rocks
+
+Each `WaterfallSimulation` advances parcels in three dimensions under gravity, short-range pressure and viscosity. The renderer reconstructs a closed surface from the parcel density. Faster parcels stretch along their direction of travel so thin jets can separate around a rock. The local velocity carries ripples and air bubbles over each ledge. Clearer parts of the stream refract the rocks behind them. The renderer keeps up to 0.4 seconds of parcel history so a primed fall can draw a continuous stream on its first frame.
+
+Separate droplets appear along the edges and collisions generate spray and drifting mist. At the landing sites, impact momentum carries foam out into the basin while ripples propagate independently. The receiving basin retains its mean level as water arrives.
+
+For a long course, pass `bounds: [minX, minY, minZ, maxX, maxY, maxZ]` enclosing the lip, the entire path and the landing area. Include headroom for the inlet and spray. Supply a static `bed(x,z)` that returns world Y. Tidewater creates it once with `waterTerrain(r.content, [-64, 0, -9, -44, 16, 24], 0.045)` and reuses it to mask the lake. This samples the highest static solid triangles in the region on a 4.5 cm grid. The solver and fragment shader use the same heights for collisions and rock contact. Limit each grid axis to 2,048 samples. It excludes moving models, glass and decals. Keep roofs outside the sampled Y range. A single height at each XZ cannot represent a tunnel. Small features need finer sampling. See `examples/water/stream.ts` in the engine checkout.
+
+Each parcel carries `spacing ** 3` m³. Spacing defaults to 0.12 m and ranges from 0.025 to 1 m. Each fall supports 8,192 active parcels and up to four million density samples. Increase spacing for a large domain or when the inlet reaches capacity. Use `count` and `volume` for active water, `collisions` for hard bed impacts and `emitted`, `delivered` and `escaped` for cumulative m³. The last counter includes parcels leaving the bounds or remaining trapped for 20 seconds. At any time, `emitted = volume + delivered + escaped` within floating-point precision.

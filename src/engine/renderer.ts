@@ -42,6 +42,7 @@ import { ReflectionWindow } from './reflection-window'
 import { ViewCache } from './view-cache'
 import { StaticBatch } from './static-batch'
 import { WaterField } from './water'
+import { WaterPass } from './water-pass'
 import { Optics } from './optics'
 import { printSize, readStill, type StillOptions } from './still'
 import { ActorLayer, type Pass } from './actors'
@@ -150,6 +151,7 @@ export class TeaRenderer {
   readonly content: Content
   readonly actors: ActorLayer
   readonly water: WaterField
+  private waterPass?: WaterPass
   readonly environment: Environment
   private rain?: RainField
   private readonly reflections: Reflections
@@ -346,6 +348,7 @@ export class TeaRenderer {
       uAirSize: this.airSize,
       uGI: 1,
       uAO: 1,
+      uCascade: false,
       uBloom: 1,
       uShafts: 1,
       uShadows: 1,
@@ -818,7 +821,9 @@ export class TeaRenderer {
     mirror.updateMatrixWorld()
     this.mirrorVP[i].multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse)
     this.matrices.cam.copy(mirror.matrixWorld)
-    this.uniforms.uClip.value = height
+    // Thin simulated puddles can sit a few millimetres above an ordinary
+    // floor. Cancel the mirror shader's 25 mm tolerance on these planes.
+    this.uniforms.uClip.value = height + ((this.waterPass?.planes ?? 0) & (1 << i) ? 0.025 : 0)
     const window = this.mirrorWindow
     window.reset()
     for (const receiver of this.primary.visibleReceivers) {
@@ -892,7 +897,7 @@ export class TeaRenderer {
     this.water.rainWetness = weather.wetness
     const lightChange = Math.abs(u.uFlash.value - this.flash) + flashDelta
     u.uFlash.value = this.flash
-    this.water.advance(dt)
+    this.water.advance(dt, weather.rain)
     u.uImpacts.value = this.water.count
     u.uChannel.value = channels[this.channel]
     u.uDivider.value = this.divider
@@ -957,6 +962,13 @@ export class TeaRenderer {
     }
     this.primary.update(cam, cam.position)
     const heights = this.content.world.config.mirrors
+    if (this.water.surfaces.size) {
+      this.waterPass ??= new WaterPass(u, this.floatHDR ? linear : encoded, this.inspectable, heights, this.frame)
+      this.waterPass.prepare(this.water.surfaces, this.primary, cam.far)
+    } else if (this.waterPass) {
+      this.waterPass.dispose()
+      this.waterPass = undefined
+    }
     let visiblePlanes = look.water > 0 ? this.primary.planes : 0
     for (let i = 0; i < heights.length; i++) {
       if (cam.position.y < heights[i] + 0.02) visiblePlanes &= ~(1 << i)
@@ -994,6 +1006,8 @@ export class TeaRenderer {
     p[9] += this.subpixel.y * 2
     u.uPhase.value = (phase * 0.61803398875) % 1
     gpu.render(this.scene, cam)
+    this.waterPass?.draw(gpu, cam, this.frame)
+    u.uCascade.value = this.waterPass?.hasCascade ?? false
     if (look.dust > 0) gpu.render(this.dust, cam)
     if (weather.rain > 0.002) {
       this.rain ??= new RainField(this.uniforms, this.floatHDR ? linear : encoded, this.inspectable)
@@ -1050,6 +1064,7 @@ export class TeaRenderer {
   dispose() {
     this.disposed = true
     this.environment.dispose()
+    this.waterPass?.dispose()
     this.rain?.dispose()
     this.gpu.domElement.removeEventListener('webglcontextrestored', this.invalidate)
     for (const t of [

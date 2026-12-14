@@ -10,7 +10,7 @@ import { launch } from './browser.mjs'
 mkdirSync('.work/proof', { recursive: true })
 const cwd = resolve('.work/check-starter')
 const entries = unzipSync(readFileSync('release/TeaEngine-starter.zip'))
-for (const file of ['AGENTS.md', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md'])
+for (const file of ['AGENTS.md', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md', 'docs/water.md'])
   assert.ok(entries[file], 'Missing starter documentation ' + file)
 assert.ok(entries['public/third-party.txt'])
 assert.ok(entries['public/sun-court/world.tea'])
@@ -29,7 +29,7 @@ for (const command of [
   execFileSync(process.execPath, [process.env.npm_execpath, ...command], { cwd, stdio: 'inherit' })
 }
 assert.ok(existsSync(resolve(cwd, 'node_modules/@tea-engine/core/lib/index.mjs')))
-for (const file of ['gameplay.md', 'relay.md']) {
+for (const file of ['gameplay.md', 'relay.md', 'water.md']) {
   const installed = readFileSync(resolve(cwd, 'node_modules/@tea-engine/core', file))
   assert.ok(installed.equals(entries['docs/' + file]), 'SDK and starter disagree on ' + file)
 }

@@ -4,7 +4,7 @@ A small first-person game built with TeaEngine. Walk close to all three chimes. 
 
 ## Building your own game
 
-Read [AGENTS.md](AGENTS.md) for the project workflow. The extracted ZIP includes `docs/gameplay.md` for new games, `docs/relay.md` for a tested mission and `docs/engine.md` for API details. If reading the template inside the engine checkout, look in the root `docs` directory.
+Read [AGENTS.md](AGENTS.md) for the project workflow. The extracted ZIP includes `docs/gameplay.md` for new games, `docs/relay.md` for a tested mission, `docs/water.md` for a walkable puddle and other water examples, and `docs/engine.md` for API details. If reading the template inside the engine checkout, look in the root `docs` directory.
 
 ## Run
 

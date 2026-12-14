@@ -18,7 +18,7 @@ const write = (name, object) => writeFileSync(file(name), JSON.stringify(object,
 mkdirSync(file('vendor'), { recursive: true })
 cpSync(bundle, file(vendor))
 notices(file('public'))
-const docs = ['LICENSE', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md']
+const docs = ['LICENSE', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md', 'docs/water.md']
 for (const path of docs) cpSync(path, file(path))
 const src = readdirSync('examples/starter')
 for (const part of src) cpSync('examples/starter/' + part, file(part))

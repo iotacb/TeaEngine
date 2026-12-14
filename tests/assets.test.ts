@@ -15,8 +15,12 @@ async function dimensions(path: string, width: number, height = width) {
   assert.equal(info.height, height, path)
 }
 
-test('Meridian includes current lighting, valid mesh streams and both texture sizes', async () => {
-  const base = 'public/meridian/'
+for (const name of ['meridian', 'water']) {
+  test(name + ' includes current lighting, valid mesh streams and both texture sizes', () => checkWorld(name))
+}
+
+async function checkWorld(name: string) {
+  const base = 'public/' + name + '/'
   const world: WorldData = JSON.parse(readFileSync(base + 'world.json', 'utf8'))
   assert.equal(world.version, 3)
   const [nx, ny, nz] = world.config.grid.size
@@ -85,7 +89,7 @@ test('Meridian includes current lighting, valid mesh streams and both texture si
   }
   for (let i = 0; i < vs.length; i += stride)
     if (vs[i + 23] >= files.length) assert.fail('Unassigned albedo at vertex ' + i / stride)
-})
+}
 
 test('the material compiler derives linear reflectance, preserves alpha and packs tangent normals and elevation', async () => {
   const target = '.work/material-check'

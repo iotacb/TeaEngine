@@ -6,7 +6,8 @@ uniform vec2 uLens, uSize, uNearFar;
 uniform mat4 uCamera,uLightMatrix,uTorchMatrix;
 uniform vec3 uAim,uTorch;
 uniform float uFlash;
-uniform sampler2D tDepth;
+uniform sampler2D tDepth,tScene;
+uniform bool uCascade;
 uniform sampler2DShadow tShadow,tTorch;
 uniform float uAO,uShafts,uDensity,uPhase;
 uniform vec2 uSubpixel;
@@ -72,6 +73,13 @@ void main() {
   vec3 v=reconstruct(coord);
   float jitter=fract(uPhase+52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   float ao=uAO>.0&&v.z>-38.?occlusion(v,jitter):1.;
+  if(uCascade){
+    // Depth still belongs to the rocks. Attenuate their occlusion as
+    // cascade coverage builds up. Moving solids and lakes start at zero.
+    float stable=textureLod(tScene,coord,0.).a;
+    float cover=smoothstep(.0,.25,stable)*(1.-smoothstep(.25,1.,stable));
+    ao=mix(ao,1.,cover);
+  }
   float len=min(46.,length(v));
   vec3 row=mat3(uCamera)*normalize(v);
   vec3 a=(uLightMatrix*vec4(uCamera[3].xyz,1.)).xyz;
