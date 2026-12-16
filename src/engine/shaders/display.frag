@@ -3,6 +3,7 @@ precision highp sampler2D;
 in vec2 coord;
 uniform sampler2D tResolved;
 uniform vec2 uSize;
+uniform vec4 uSensor;
 uniform float uTime,uGrain,uVignette;
 #ifdef INSPECT
 uniform float uDivider;
@@ -18,9 +19,13 @@ void main(){
     return;
   }
   #else
-  vec2 uv=coord+(.5-coord)*(.011*r2);
+  vec2 uv=coord+(.5-coord)*(uSensor.x*r2);
   #endif
   vec3 c=texture(tResolved,uv).rgb;
+  if(uSensor.y!=0.){
+    vec2 spread=uSensor.y*s*r2/uSize;
+    c.rb=vec2(texture(tResolved,uv+spread).r,texture(tResolved,uv-spread).b);
+  }
   vec2 d=1./uSize;
   vec3 a=texture(tResolved,uv+vec2(d.x,0.)).rgb;
   vec3 b=texture(tResolved,uv-vec2(d.x,0.)).rgb;
@@ -33,6 +38,7 @@ void main(){
   vec2 q=abs(s)-vec2(.936,.905);
   float edge=smoothstep(-.028,.018,length(max(q,0.))-.099);
   c*=1.-edge*uVignette;
-  c+=filmGrain(uTime)*uGrain;
+  float signal=clamp(dot(c,vec3(.2126,.7152,.0722)),0.,1.);
+  c+=filmGrain(uTime)*(uGrain+uSensor.z*sqrt(.08+signal)*(1.-signal));
   fragColor=vec4(c,1.);
 }

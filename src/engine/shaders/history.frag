@@ -6,7 +6,25 @@ uniform sampler2D tDeveloped,tLast;
 uniform mat4 uReproject;
 uniform vec2 uSize,uLens,uNearFar;
 uniform float uBlend;
-uniform bool uStill;
+uniform bool uStill,uFineHistory;
+// Separable Catmull-Rom. The central two coefficients are positive,
+// so the sampler can combine them into one bilinear fetch per axis.
+vec3 cubicHistory(vec2 uv) {
+  vec2 texel=uv*uSize;
+  vec2 center=floor(texel-.5)+.5;
+  vec2 f=texel-center;
+  vec2 a=f*(-.5+f*(1.-.5*f));
+  vec2 b=1.+f*f*(-2.5+1.5*f);
+  vec2 c=f*(.5+f*(2.-1.5*f));
+  vec2 d=.5*f*f*(f-1.);
+  vec2 middle=b+c;
+  vec2 p[3]=vec2[3]((center-1.)/uSize,(center+c/middle)/uSize,(center+2.)/uSize);
+  vec2 w[3]=vec2[3](a,middle,d);
+  vec3 sum=vec3(0.);
+  for(int j=0;j<3;j++)for(int i=0;i<3;i++)
+    sum+=w[i].x*w[j].y*textureLod(tLast,vec2(p[i].x,p[j].y),0.).rgb;
+  return sum;
+}
 out vec4 fragColor;
 
 vec3 toYCoCg(vec3 v){
@@ -60,10 +78,22 @@ void main(){
   lo=max(lo,mean-extent)-pad;
   hi=min(hi,mean+extent)+pad;
   vec3 history=clamp(toYCoCg(old.rgb),lo,hi);
+  if(uFineHistory){
+    vec3 cubic=toYCoCg(speed>.06?cubicHistory(uv):old.rgb);
+    vec3 center=(lo+hi)*.5;
+    vec3 halfRange=max((hi-lo)*.5,vec3(.001));
+    vec3 relative=abs(cubic-center)/halfRange;
+    float excess=max(relative.x,max(relative.y,relative.z));
+    history=center+(cubic-center)/max(1.,excess);
+    // Newly uncovered geometry can change even with a stationary eye.
+    float unstable=max(smoothstep(.006,.026,delta),smoothstep(1.7,4.7,excess));
+    confidence*=1.-.91*unstable;
+    confidence*=1.-.52*smoothstep(.09,.4,abs(cubic.x-current.x)-sigma.x);
+  }
   float weight=uBlend*confidence*mix(1.,.53,moving)*step(.006,old.a);
   // A changing view exposes new edges with no useful history. Reconstruct
   // a broader footprint from samples already used for the variance bounds.
   float radius=moving*(.174+.221*smoothstep(.038,.37,sigma.x));
-  current=mix(current,cardinal*.25,radius);
+  current=mix(current,cardinal*.25,radius*(uFineHistory?.51:1.));
   fragColor=vec4(toRGB(mix(current,history,weight)),logZ);
 }

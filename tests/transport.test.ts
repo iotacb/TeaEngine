@@ -318,3 +318,30 @@ test(
     assert.equal(readFileSync(base + '.probes').length, 3 * 2 * 3 * 6 * 4)
   },
 )
+test(
+  'direction chart follows incident lamps, retains dark padding and is worker deterministic',
+  { skip: !existsSync(exe) },
+  () => {
+    const w = fixture(),
+      side = packCharts(w.charts),
+      c = w.charts[0]
+    w.config.sun.sky = [0, 0, 0]
+    w.config.sun.energy = [0, 0, 0]
+    const path = '.work/incident'
+    const run = (x: number, threads = 2) => {
+      w.config.lamps = [{ position: [x, 1.28, 0], color: [3, 2, 1], range: 6, radius: 0.05 }]
+      writeFileSync(path + '.scene', bakeInput(w, side))
+      execFileSync(exe, [path + '.scene', path, '192', '0', String(threads)])
+      return readFileSync(path + '.direction')
+    }
+    const a = run(-1),
+      b = run(1)
+    const k = ((c.y + 8) * side + c.x + 8) * 4
+    assert.ok(a[k] < 78 && b[k] > 178)
+    assert.ok(a[k + 1] > 174 && b[k + 1] > 174)
+    assert.deepEqual(run(1, 1), b)
+    const edge = (c.y * side + c.x) * 4
+    assert.deepEqual(b.subarray(edge - 4, edge), b.subarray(edge, edge + 4))
+    assert.equal(b.length, side * side * 4)
+  },
+)

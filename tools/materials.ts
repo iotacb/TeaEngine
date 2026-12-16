@@ -68,7 +68,7 @@ export async function encode(file: string, buf: Buffer, size: number, q: number,
   const target = join(dir, file + '.webp')
   await sharp(buf, { raw: { width: N, height: N, channels: 4 } })
     .resize(size, size)
-    .webp({ quality: q, alphaQuality: 85, smartSubsample: true, effort: 5 })
+    .webp({ quality: q, alphaQuality: 100, smartSubsample: true, effort: 5 })
     .toFile(target)
 }
 
@@ -114,6 +114,12 @@ export type SurfaceOptions = {
   height?: ImageFile | true
   /** Optional tangent space normal map. Red and green carry XY. */
   normal?: ImageFile
+  /** Independent, linear roughness, not a luminance estimate from color.
+   * For packed occlusion / roughness / metallic maps select 'green'. */
+  roughness?: ImageFile
+  roughnessChannel?: 'red' | 'green' | 'blue'
+  /** Source normals point up (OpenGL) by default. */
+  normalY?: 'up' | 'down'
   strength?: number
   size?: number | V2
   tint?: number
@@ -146,14 +152,14 @@ export class Materials {
     this.validate(name)
     const layer = this.names.length
     if (layer >= 256) throw Error('Maximum of 256 albedo layers')
-    if (options.height || options.normal) {
+    if (options.height || options.normal || options.roughness) {
       if (this.normals.length >= 128) throw Error('Maximum of 128 relief layers')
       this.normals.push(layer)
     }
     this.names.push(name)
     const rgba = typeof source === 'number' ? flat(source) : await pixels(source)
     let detail: Buffer | undefined
-    if (options.height || options.normal) {
+    if (options.height || options.normal || options.roughness) {
       const elevation = options.height === true ? rgba : options.height ? await pixels(options.height) : undefined
       const heights = new Float32Array(L)
       for (let i = 0, j = 0; i < L; i++, j += 4)
@@ -165,11 +171,37 @@ export class Materials {
         const xy = await pixels(options.normal)
         for (let i = 0; i < xy.length; i += 4) {
           detail[i] = xy[i]
-          detail[i + 1] = xy[i + 1]
+          detail[i + 1] = options.normalY === 'down' ? 255 - xy[i + 1] : xy[i + 1]
         }
+      }
+      if (options.roughness) {
+        const channel = { red: 0, green: 1, blue: 2 }[options.roughnessChannel ?? 'red']
+        const microsurface = await pixels(options.roughness)
+        // Keep alpha >= 1/2 so canvas premultiplication retains the normal.
+        // Leave opaque alpha for the unambiguous scalar-material fallback.
+        for (let i = 0; i < microsurface.length; i += 4)
+          detail[i + 3] = 128 + Math.round((microsurface[i + channel] * 120) / 255)
       }
     }
     await writeSurface(name, rgba, detail, options.quality ?? 90, this.folder)
     return material(layer, options.tint, options.size, { albedo: average(rgba), ...options.properties })
+  }
+}
+
+/** Load linear displacement independently of the albedo and normal. Use it
+ * with reliefPatch to cast a real silhouette in the bake and shadow maps. */
+export async function heightSampler(source: ImageFile, amplitude: number, origin = 0.5) {
+  if (!Number.isFinite(amplitude) || !Number.isFinite(origin)) throw Error('Invalid displacement range')
+  const data = await pixels(source)
+  return (u: number, v: number) => {
+    const fx = (u - Math.floor(u)) * N - 0.5,
+      fy = (v - Math.floor(v)) * N - 0.5
+    const x = Math.floor(fx),
+      y = Math.floor(fy)
+    const h = (a: number, b: number) => data[4 * (((a + N) % N) + N * ((b + N) % N))] / 255
+    return (
+      amplitude *
+      (blend(blend(h(x, y), h(x + 1, y), fx - x), blend(h(x, y + 1), h(x + 1, y + 1), fx - x), fy - y) - origin)
+    )
   }
 }

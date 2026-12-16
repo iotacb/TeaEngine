@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111818" />
+    <title>Foundry · TeaEngine</title>
+    <link rel="icon" href="./assets/TeaEngine.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Walk through an iron and glass engine house"></canvas>
+    <header><a href="./" aria-label="TeaEngine gallery">TeaEngine</a><i></i>Foundry</header>
+    <output id="loading">Opening the engine house</output>
+    <div id="stick" hidden><div></div></div>
+    <footer hidden>
+      <p id="controls">WASD to walk. Drag to look. Press 1–3 to change view.</p>
+      <nav aria-label="Engine house">
+        <button id="switch">View <b>01</b></button>
+        <button id="pour">Spill water</button>
+        <button id="steam" aria-pressed="true">Steam</button>
+        <button id="relief" aria-pressed="true">Directional GI</button>
+        <button id="reflection" aria-pressed="true">Screen traces</button>
+        <button id="sensor" aria-pressed="true">Sensor</button>
+        <button id="temporal" aria-pressed="true">Temporal</button>
+      </nav>
+    </footer>
+    <script type="module" src="./examples/foundry/main.ts"></script>
+  </body>
+</html>

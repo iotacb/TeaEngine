@@ -1,5 +1,6 @@
 import { Vector4 } from 'three'
 import { clamp } from './math'
+import { WetFloor, type WetFloorOptions } from './wetness'
 import { FX, type V3, type WorldData } from './types'
 import { WaterSurface, type WaterOptions } from './water-surface'
 
@@ -36,6 +37,13 @@ function sample(tex: Noise, u: number, v: number, channel: number) {
 
 /** Dispatch impacts to simulated water or the bounded wet-material queue. */
 export class WaterField {
+  /** One local run-off simulation. Passing no options removes it. */
+  floor?: WetFloor
+  wetFloor(options: WetFloorOptions): WetFloor
+  wetFloor(): undefined
+  wetFloor(options?: WetFloorOptions) {
+    return (this.floor = options ? new WetFloor(options) : undefined)
+  }
   private readonly bodies = new Set<WaterSurface>()
   get surfaces(): ReadonlySet<WaterSurface> {
     return this.bodies
@@ -74,6 +82,8 @@ export class WaterField {
     return this.contact(point) ? 1 : this.materialWetness(point)
   }
   private materialWetness([x, y, z]: V3) {
+    const film = this.floor?.wetness([x, y, z])
+    if (film !== undefined) return film
     for (const { bounds: b, plane, wet = 1, fx } of this.world.receivers) {
       if (x < b[0] || x > b[3] || y < b[1] - 0.02 || y > b[4] + 0.02 || z < b[2] || z > b[5]) continue
       if (fx === FX.water) return wet
@@ -106,6 +116,7 @@ export class WaterField {
   }
   /** @internal Reuse the same uniform arrays every frame. */
   advance(dt: number, rain = 0) {
+    this.floor?.advance(dt, rain, this.exposedAt)
     for (const surface of this.bodies) surface.advance(dt, rain, this.exposedAt)
     for (const wave of this.impacts) wave.age += dt
     while (this.count && this.impacts[0].age >= lifetime) this.impacts.shift()
@@ -117,6 +128,7 @@ export class WaterField {
     }
   }
   clear() {
+    this.floor?.clear()
     for (const surface of this.bodies) surface.clear()
     this.impacts.length = 0
   }

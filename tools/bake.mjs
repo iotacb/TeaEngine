@@ -75,6 +75,7 @@ for (const [key, value, min, max] of [
 const dst = 'public/' + name + '/'
 const {
   config: {
+    directional = false,
     grid: {
       size: [nx, ny, nz],
     },
@@ -144,10 +145,13 @@ for (const [id, transport] of Object.entries(skies)) {
     stdio: 'inherit',
   })
   for (const [kind, width, height] of [
-    ['map', atlas, atlas],
+    ['map', atlas, atlas * (directional ? 2 : 1)],
     ['probes', nx * ny, nz * 6],
   ]) {
-    const buf = readFileSync(prefix + '.' + kind)
+    const buf =
+      directional && kind === 'map'
+        ? Buffer.concat([readFileSync(prefix + '.map'), readFileSync(prefix + '.direction')])
+        : readFileSync(prefix + '.' + kind)
     if (buf.length !== width * height * 4) throw Error('Mismatched geometry and transport')
     // Use lossless RGB. The fourth channel is visibility, used for denoising
     // offline only. Dropping it avoids premultiplied-alpha conversions on Safari.
@@ -160,6 +164,13 @@ for (const [id, transport] of Object.entries(skies)) {
   }
   writeFileSync(
     dst + 'lighting' + suffix + '.json',
-    JSON.stringify({ transport, samples, bounces, probes: nx * ny * nz, atlas }),
+    JSON.stringify({
+      transport,
+      samples,
+      bounces,
+      probes: nx * ny * nz,
+      atlas,
+      ...(directional ? { directional: true } : {}),
+    }),
   )
 }

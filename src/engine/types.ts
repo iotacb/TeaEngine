@@ -38,6 +38,10 @@ export interface DayKey {
   night?: number
 }
 export interface WorldSettings extends Daylight {
+  /** Bake a luminance-weighted direction alongside every diffuse chart. */
+  directional?: boolean
+  /** Allocate the optional reflection receiver buffer. */
+  hybrid?: boolean
   /** Optional keyframes in increasing order. The last wraps back to the first. */
   dayCycle?: DayKey[]
   /** Optional diffuse-only bake for cloud cover and lightning. */

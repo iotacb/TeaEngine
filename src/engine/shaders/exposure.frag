@@ -3,6 +3,7 @@ precision highp sampler2D;
 in vec2 coord;
 uniform sampler2D tBloom,tPrev,tDepth;
 uniform float uDelta,uAuto,uFlare;
+uniform vec4 uMeter;
 uniform vec2 uSize,uLens,uNearFar;
 uniform vec3 uSun;
 uniform mat4 uCamera;
@@ -48,10 +49,25 @@ vec2 focusSpot(vec2 prev) {
 }
 void main() {
   float logLum=textureLod(tBloom,vec2(.5),12.).a/.09375-8.;
+  if(uMeter.x>0.){
+    float lod=log2(max(1.,min(uSize.x,uSize.y)*.03125));
+    float inner=0.;
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+      vec2 uv=vec2(.5)+vec2(i,j)*.114;
+      inner+=textureLod(tBloom,uv,lod).a;
+    }
+    logLum=mix(logLum,inner/(9.*.09375)-8.,uMeter.y);
+  }
   float desired=mix(1.,clamp(.096/exp2(logLum),.56,4.8),uAuto);
   vec4 last=texture(tPrev,vec2(.5));
   float previous=last.r*4.;
   float t=previous<.005?1.:1.-exp(-uDelta*(desired<previous?3.5:1.55));
   float exposure=mix(previous,desired,t);
+  // A fixed response per stop avoids instant changes when looking
+  // towards a bright opening from a dark room.
+  if(uMeter.x>0. && previous>.005){
+    float k=1.-exp(-uDelta*(desired<previous?uMeter.z:uMeter.w));
+    exposure=exp2(mix(log2(previous),log2(max(.001,desired)),k));
+  }
   fragColor=vec4(exposure*.25,sunDisk(),focusSpot(previous<.005?vec2(0.):last.ba));
 }

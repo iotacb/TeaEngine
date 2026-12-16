@@ -21,7 +21,7 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 660,
     rollupOptions: {
-      input: { gallery: 'index.html', minimal: 'minimal.html', water: 'water.html' },
+      input: { gallery: 'index.html', minimal: 'minimal.html', water: 'water.html', foundry: 'foundry.html' },
       output: { manualChunks: { three: ['three'] } },
     },
   },

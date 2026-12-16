@@ -2,7 +2,7 @@
 
 **Goal** — Light three chimes in order, then carry the signal back to the entrance. The player moves with WASD or a touch stick, uses **E** or the on-screen button to ring a chime, and can restart. Running past an object never activates it. Walking through the marker in the wrong order earns no progress.
 
-This exercise uses the baked Sun Court room unchanged. You can learn the game loop, modify it, and verify a release before installing a C++ compiler. It works with the TeaEngine 0.1.0 starter. The [game development playbook](gameplay.md) explains how to replace the room afterward.
+This exercise uses the baked Sun Court room unchanged. You can learn the game loop, modify it, and verify a release before installing a C++ compiler. It works with the TeaEngine 0.2.0 starter. The [game development playbook](gameplay.md) explains how to replace the room afterward.
 
 ## 1. Prepare a working copy
 

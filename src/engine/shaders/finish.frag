@@ -5,7 +5,40 @@ uniform sampler2D tScene,tHalo,tAir,tDepth,tExposure,tBokeh;
 uniform vec2 uSize,uLens,uNearFar,uAirSize,uBlur;
 uniform vec3 uSun,uFog,uEnergy;
 uniform float uExposure,uDensity,uBloom,uFlash,uFlare,uContrast,uSplit,uShafts;
-uniform mat4 uCamera;
+uniform mat4 uCamera,uLightMatrix;
+uniform highp sampler2DShadow tShadow;
+uniform float uPhase;
+uniform vec4 uSensor;
+// Integrate only the part of the ray inside the simulated volume.
+vec3 scatterMist(vec3 c,vec3 ray,float distanceToSurface){
+  vec3 start=uCamera[3].xyz;
+  vec3 v=ray*uVapourScale;
+  vec3 inv=1./(v+mix(vec3(-1.e-7),vec3(1.e-7),step(vec3(0.),v)));
+  vec3 lo=(uVapourMin-start)*uVapourScale*inv;
+  vec3 hi=lo+inv;
+  vec3 a=min(lo,hi),b=max(lo,hi);
+  float nearD=max(0.,max(a.x,max(a.y,a.z)));
+  float farD=min(distanceToSurface,min(b.x,min(b.y,b.z)));
+  if(farD<=nearD)return c;
+  float stride=(farD-nearD)/float(MIST_STEPS);
+  float seed=fract(uPhase+52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  vec3 p=start+ray*(nearD+seed*stride);
+  vec3 sum=vec3(0.);
+  float trans=1.;
+  for(int s=0;s<MIST_STEPS;s++){
+    float cloud=moisture(p).x;
+    if(cloud>.001){
+      float covered=1.-exp(-cloud*uExtinction*stride);
+      vec3 l=(uLightMatrix*vec4(p,1.)).xyz;
+      float sun=textureGrad(tShadow,l,vec2(0.),vec2(0.));
+      vec3 illumination=vec3(.16)+uEnergy*sun*.17+vec3(uFlash*1.83/(2.4+dot(start-p,start-p)));
+      sum+=uVapourTint*illumination*(covered*trans);
+      trans*=1.-covered;
+    }
+    p+=ray*stride;
+  }
+  return c*trans+sum;
+}
 #ifdef INSPECT
 uniform sampler2D tInspection;
 uniform float uDivider;
@@ -49,7 +82,7 @@ vec4 combine(vec3 current,vec3 point,float stable,float support){
   float dz=abs(old.a-log2(1.+p.w)/log2(1.+uNearFar.y));
   float speed=length((uv-coord)*uSize);
   float motion=smoothstep(.02,.85,speed);
-  float confidence=1.-motion*smoothstep(.004,.024,dz);
+  float confidence=1.-mix(.24,1.,motion)*smoothstep(.004,.024,dz);
   vec3 difference=old.rgb-current;
   float change=dot(abs(difference),vec3(.299,.587,.114));
   confidence*=step(.006,old.a)*(1.-(1.-support)*smoothstep(.064,.31,change));
@@ -132,6 +165,7 @@ void main(){
   float phase=.083+.409*pow(towards,4.)+.91*pow(towards,18.);
   color=mix(uFog,color,transmittance)+gold*phase*air.r*(46.*uDensity*1.72);
   color+=beam;
+  if(uExtinction>0.)color=scatterMist(color,ray,dist);
   color+=texture(tHalo,uv).rgb*uBloom*10.;
   vec2 optical=meter.rg;
   if(uFlare*optical.g>0.){
@@ -145,6 +179,7 @@ void main(){
   }
   float exposure=uExposure*optical.r*4.;
   color*=exposure;
+  color/=1.+max(vec3(0.),color)*uSensor.w;
   color=film(color);
   // Cool the shadows without lifting pure black. Let the hottest highlights
   // cross display white while retaining chroma through the midtones.

@@ -1,6 +1,6 @@
 {
   "name": "tea-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,10 +17,12 @@
     "build": "npm run check && node tools/notices.mjs --game && vite build",
     "cook": "tsx tools/cook.ts",
     "relight": "npm run cook && npm run bake -- meridian",
+    "relight:foundry": "tsx examples/foundry/level.ts && npm run bake -- foundry",
     "relight:water": "tsx examples/water/level.ts && npm run bake -- water",
-    "format": "prettier --write src examples tests tools index.html minimal.html water.html vite.config.ts tsconfig.json package.json",
+    "format": "prettier --write src examples tests tools index.html minimal.html water.html foundry.html vite.config.ts tsconfig.json package.json",
     "verify": "npm run test:native && npm run build && npm run test:example && npm run starter && npm run test:starter && npm run test:guide",
-    "test:example": "node tools/check-example.mjs"
+    "test:example": "node tools/check-example.mjs && node tools/check-foundry.mjs",
+    "test:foundry": "node tools/check-foundry.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cormorant-garamond": "^5.3.1",

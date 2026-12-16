@@ -346,6 +346,6 @@ void main(){
 #endif
 #ifdef INSPECT
   vec3 diagnostic=uChannel==2?n*.5+.5:uChannel==4?vec3(sun):sqrt(color/(.37+color));
-  inspection=vec4(diagnostic,1.);
+  inspection=uChannel<0?vec4(0.):vec4(diagnostic,1.);
 #endif
 }

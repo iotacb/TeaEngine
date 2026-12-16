@@ -4,9 +4,11 @@ TeaEngine is a small, code-first WebGL 2 engine for dense, mostly static environ
 
 Read the [game development playbook](gameplay.md) for the full path from the starter to a release. [Relay](relay.md) turns Sun Court into a new game with a testable objective. This guide is the technical reference and includes a separate from-scratch scene.
 
+[Surfaces and light](finishes.md) covers the 0.2 renderer, the Foundry example, new authoring functions and migration. Existing version 3 scene meshes continue to load.
+
 ## Install
 
-Use Node 22.12 or newer and an ESM project. A game built from the starter only needs `npm ci` and `npm run dev`. It includes a lockfile, a vendored copy of TeaEngine and a compiled level. In an existing Vite project install the local package with `npm install ./tea-engine-core-0.1.0.tgz` and install `tsx` for offline TypeScript scripts.
+Use Node 22.12 or newer and an ESM project. A game built from the starter only needs `npm ci` and `npm run dev`. It includes a lockfile, a vendored copy of TeaEngine and a compiled level. In an existing Vite project install the local package with `npm install ./tea-engine-core-0.2.0.tgz` and install `tsx` for offline TypeScript scripts.
 
 | Import | Runs in | Purpose |
 | --- | --- | --- |

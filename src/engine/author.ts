@@ -3,3 +3,4 @@ export { World, material, shade, tint, type Material, type Chart, type Face, typ
 export { fitDecals, type DecalProjection } from './decals'
 export * from './math'
 export * from './types'
+export { tilePanel, reliefPatch, type TileOptions, type ReliefPatch } from './details'

@@ -30,6 +30,7 @@ Open the address printed by Vite.
 | --- | --- | --- |
 | Meridian · `/` | Walk with WASD, drag to look, press **G** for bounce light, **T** for a one-minute day and **K** to cycle the weather. Touch controls are included. | [Level](examples/meridian/world.ts) · [Game loop](examples/meridian/main.ts) |
 | Tidewater · `/water.html` | Press **1–6** to switch between Ocean, Sea, Waterfall, Puddles, Pool and Shore. Try **Flow** at `/water.html#waterfall` or watch foam fade on the sand at `/water.html#shore`. Steer or wade with **WASD**, drag to look, click or tap to splash and press **R** to reset. On touchscreens use the left thumb to move and the right to look. | [Water guide](docs/water.md) · [Level](examples/water/level.ts) · [Stream](examples/water/stream.ts) · [Game loop](examples/water/main.ts) · [API](docs/engine.md#interactive-water) |
+| Foundry · `/foundry.html` | Walk around a working steam compressor. Press **1–3** to compare wet concrete, glazing and worn ceramic. Space spills water. Switch individual effects on and off. | [Rendering guide](docs/finishes.md) · [Workshop](examples/foundry/level.ts) · [Game loop](examples/foundry/main.ts) |
 | First frame · `/minimal.html` | Watch a rotating globe through a day and night. Start here to learn the runtime. | [TypeScript](examples/minimal.ts) · [HTML](minimal.html) |
 | Sun Court · [starter ZIP](https://github.com/iotacb/TeaEngine/releases/latest/download/TeaEngine-starter.zip) | Find three chimes. Open `/lab.html` in the starter to inspect lighting and save a look preset. | [Template](examples/starter/) · [Add a mission](docs/relay.md) |
 
@@ -39,7 +40,7 @@ For a larger game, **[Stillwater](https://iotacb.github.io/Stillwater/)** is a f
 
 Extract the **starter ZIP** into an empty folder and run `npm ci` followed by `npm run dev` there. It includes a locked copy of the SDK, a playable level, compiled assets, documentation and instructions for coding agents. Edit `main.ts` to change the rules. Edit `level.ts` and run `npm run quick` to preview a new bake. Use `npm run relight` for the full bake.
 
-In an existing Vite project, download the **SDK tarball** from [Releases](https://github.com/iotacb/TeaEngine/releases). Install it with `npm install ./tea-engine-core-0.1.0.tgz` and add `tsx` as a development dependency. Follow [the room tutorial](docs/engine.md#1-author-a-level) to create the assets. The package is distributed through GitHub Releases.
+In an existing Vite project, download the **SDK tarball** from [Releases](https://github.com/iotacb/TeaEngine/releases). Install it with `npm install ./tea-engine-core-0.2.0.tgz` and add `tsx` as a development dependency. Follow [the room tutorial](docs/engine.md#1-author-a-level) to create the assets. The package is distributed through GitHub Releases.
 
 ### Render a scene
 
@@ -71,7 +72,10 @@ await r.setWeather('rain', 4) // Blend to rain over four seconds
 | System | Capabilities |
 | --- | --- |
 | World building | Procedural geometry, materials, texture generation, mesh packing, reduced geometry and authored collision |
-| Indirect light | Offline C++17 multi-bounce diffuse solver, surface lightmaps, contact shading and probes for moving objects |
+| Materials | Scanned colour, normal, displacement and roughness maps, relief meshes, chipped ceramic and recessed joints |
+| Indirect light | Offline C++17 multi-bounce diffuse solver, directional lightmaps, contact shading and probes for moving objects |
+| Surface effects | On-screen reflection traces with planar and room fallbacks, flowing rain films, drainage and local steam with condensation |
+| Camera | Exposure triangle, centre-weighted metering, adaptation, chromatic dispersion, sensor grain and cubic temporal reconstruction |
 | Real-time rendering | Custom GLSL material shading, filtered shadows, volumetric shafts, ambient occlusion, planar water reflections, ripples, HDR, exposure and bloom |
 | Interactive water | Displaced surfaces, queryable swell, breakers and wet sand, bow waves and spray, drifting foam, impact rings, masked puddles and volumetric waterfalls with terrain collisions and mist |
 | Environment | Blended skies, adjustable day length, clear skies, clouds, rain, thunderstorms and shelter |
@@ -84,11 +88,12 @@ TeaEngine works best in spaces with fixed architecture and moving props. Three.j
 
 | Command in this checkout | Result |
 | --- | --- |
-| `npm run build` | Type-check and build the three browser examples into `dist/` |
+| `npm run build` | Type-check and build the four browser examples into `dist/` |
 | `npm run engine` | Create the installable SDK under `release/` |
 | `npm run starter` | Build the SDK, bake Sun Court and create `release/TeaEngine-starter.zip` |
 | `npm run relight` | Repack Meridian and replace its checked-in lighting |
 | `npm run relight:water` | Rebuild only Tidewater's geometry and lighting. Runtime water edits need no bake. |
+| `npm run relight:foundry` | Rebuild the workshop. The first run downloads three CC0 material sets from Poly Haven. |
 | `npm run test:native` | Compile the solver and run unit and light transport tests |
 | `npm run verify` | Run the native tests, build, exercise the examples and test the extracted starter and guide code in Chromium |
 
@@ -98,6 +103,7 @@ Building new lighting requires a C++17 toolchain. Install Visual Studio Build To
 
 - [Game development playbook](docs/gameplay.md) covers project structure, objectives, assets, controls, performance and deployment.
 - [Engine reference](docs/engine.md) walks through an authored room, the compiler, renderer, inspector and APIs.
+- [Surfaces and light](docs/finishes.md) describes the Foundry example and the 0.2 rendering features.
 - [Interactive water](docs/water.md) adds a puddle to Sun Court and covers pools, lakes, waterfalls, boat wakes and breaking waves. Run `npm run starter` in this checkout to build a ZIP with the matching water API.
 - [Relay](docs/relay.md) adds a mission, a reset and automated tests to the starter.
 - [Agent guide](AGENTS.md) maps changes to source files and verification commands.

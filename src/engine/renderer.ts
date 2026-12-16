@@ -42,16 +42,21 @@ import { ReflectionWindow } from './reflection-window'
 import { ViewCache } from './view-cache'
 import { StaticBatch } from './static-batch'
 import { WaterField } from './water'
+import { WetAtlas } from './wetness'
+import { Vapour, type VapourOptions } from './vapour'
+import vapourGLSL from './shaders/vapour.glsl?raw'
 import { WaterPass } from './water-pass'
 import { Optics } from './optics'
+import { Sensor } from './sensor'
 import { printSize, readStill, type StillOptions } from './still'
 import { ActorLayer, type Pass } from './actors'
-import { random } from './math'
+import { clamp, random } from './math'
 import { defaults } from './look'
 export { defaults, type Look } from './look'
 import screenVS from './shaders/screen.vert?raw'
 import worldVS from './shaders/world.vert?raw'
 import worldFS from './shaders/world.frag?raw'
+import hybridFS from './shaders/hybrid.frag?raw'
 import skyFS from './shaders/sky.frag?raw'
 import airFS from './shaders/air.frag?raw'
 import bloomFS from './shaders/bloom.frag?raw'
@@ -146,7 +151,12 @@ export class TeaRenderer {
   readonly sun: OrthographicCamera
   readonly torch = new PerspectiveCamera(74, 1, 0.065, 24)
   readonly look = { ...defaults }
+  /** Strength of the direction response on baked surfaces. Zero restores scalar GI. */
+  directionality = 1
   readonly optics = new Optics()
+  readonly sensor = new Sensor()
+  /** Use contrast-aware history clipping and cubic reconstruction in motion. */
+  temporalDetail = true
   readonly motion = new Vector2()
   readonly content: Content
   readonly actors: ActorLayer
@@ -163,6 +173,29 @@ export class TeaRenderer {
   readonly floatHDR: boolean
   private readonly shadow: WebGLRenderTarget
   private readonly flashlight: WebGLRenderTarget
+  /** Mix nearby screen-space hits into the fallback reflections. */
+  reflectionMix = 1
+  private readonly hybrid?: WebGLRenderTarget
+  private wetAtlas?: WetAtlas
+  private vapour?: Vapour
+  /** One local 3D humidity volume. Replacing it releases its GPU storage. */
+  mist(options: VapourOptions): Vapour
+  mist(): undefined
+  mist(options?: VapourOptions) {
+    const next = options ? new Vapour(options) : undefined
+    this.vapour?.dispose()
+    this.vapour = next
+    const u = this.uniforms
+    u.tVapour.value = next?.texture ?? null
+    u.uExtinction.value = next?.extinction ?? 0
+    if (next) {
+      u.uVapourMin.value = next.low
+      u.uVapourScale.value = next.scale
+      u.uVapourTint.value = next.tint
+    }
+    this.samples = 0
+    return next
+  }
   private readonly frame: WebGLRenderTarget
   private readonly negative: WebGLRenderTarget
   private readonly bokeh: WebGLRenderTarget
@@ -256,8 +289,9 @@ export class TeaRenderer {
     this.shadow = shadowTarget(2)
     this.shadow.texture.minFilter = this.shadow.texture.magFilter = NearestFilter
     this.flashlight = shadowTarget(2)
-    this.frame = new WebGLRenderTarget(1, 1, { type, count: inspectable ? 2 : 1 })
-    if (inspectable) this.frame.textures[1].type = UnsignedByteType
+    if (config.hybrid) this.hybrid = new WebGLRenderTarget(1, 1, { depthBuffer: false, type })
+    this.frame = new WebGLRenderTarget(1, 1, { type, count: inspectable || this.hybrid ? 2 : 1 })
+    if (inspectable || this.hybrid) this.frame.textures[1].type = UnsignedByteType
     this.frame.depthTexture = new DepthTexture(1, 1, UnsignedIntType)
     this.mirrors = [new WebGLRenderTarget(1, 1, { type }), new WebGLRenderTarget(1, 1, { type })]
     this.volume = new WebGLRenderTarget(1, 1, { depthBuffer: false, type })
@@ -303,11 +337,15 @@ export class TeaRenderer {
       tPrev: null,
       tInspection: this.frame.textures[1] ?? null,
       uChannel: 0,
+      uHybrid: 1,
       uDivider: 0.5,
       tDeveloped: this.developed.texture,
       tLast: null,
       tResolved: null,
       uOptics: new Vector4(),
+      uMeter: new Vector4(),
+      uSensor: new Vector4(),
+      uFineHistory: true,
       uPhase: 0,
       uBlend: 0,
       uStill: false,
@@ -332,6 +370,14 @@ export class TeaRenderer {
       uCell: grid.spacing,
       ...this.environment.uniforms,
       tShelter: null,
+      tVapour: null,
+      uVapourMin: new Vector3(),
+      uVapourScale: new Vector3(1, 1, 1),
+      uVapourTint: new Vector3(),
+      uExtinction: 0,
+      uRoofScale: new Vector2(1, 1),
+      uWetRect: new Vector4(),
+      uWetGrid: new Vector4(),
       uCover: new Vector4(),
       uCoverHeight: new Vector2(),
       uNight: 0,
@@ -347,6 +393,8 @@ export class TeaRenderer {
       uSize: this.size,
       uAirSize: this.airSize,
       uGI: 1,
+      uDirectional: !!config.directional,
+      uDirectionGain: 1,
       uAO: 1,
       uCascade: false,
       uBloom: 1,
@@ -395,7 +443,7 @@ export class TeaRenderer {
       mat.forceSinglePass = true
       return mat
     }
-    const surface = transport + shelterGLSL + worldFS
+    const surface = transport + shelterGLSL + vapourGLSL + worldFS
     const m = (this.mat = {
       opaque: make(surface, true),
       glass: make(surface, true, { PANE: 1 }),
@@ -407,11 +455,12 @@ export class TeaRenderer {
       sky: make(skyFS),
       volume: make(airFS),
       glow: make(bloomFS),
+      hybrid: make(hybridFS),
       halo: make(haloFS),
       adapt: make(opticsGLSL + adaptFS),
       negative: make(opticsGLSL + negativeFS),
       bokeh: make(opticsGLSL + bokehFS),
-      out: make(opticsGLSL + finishFS),
+      out: make(opticsGLSL + vapourGLSL + finishFS),
       accumulate: make(historyFS),
       display: make(grain + displayFS),
     })
@@ -454,10 +503,11 @@ export class TeaRenderer {
       depthWrite: false,
       depthTest: true,
     })
-    // Only the inspector writes a second color attachment. Normal games
-    // use exactly one color buffer and compile out the inspection code.
-    if (inspectable)
-      for (const mat of [m.opaque, m.glass, m.cut, m.sky, m.display, scattering]) {
+    // The optional receiver and diagnostic are mutually exclusive. Share
+    // one RGBA8 attachment, leaving old scenes on the single-target path.
+    if (inspectable) m.display.defines.INSPECT = 1
+    if (inspectable || this.hybrid)
+      for (const mat of [m.opaque, m.glass, m.cut, m.sky, scattering]) {
         mat.defines.INSPECT = 1
       }
     this.motes = new Points(seeds, scattering)
@@ -609,6 +659,7 @@ export class TeaRenderer {
     this.mirrorDirty = true
   }
   invalidate = () => {
+    this.wetAtlas?.refresh()
     this.shadowDirty = true
     this.actorsDirty = true
     this.reflections.invalidate()
@@ -629,6 +680,8 @@ export class TeaRenderer {
       else mat.defines.SOLAR_TAPS = quality === 'balanced' ? 8 : quality === 'high' ? 12 : 18
       mat.needsUpdate = true
     }
+    this.mat.hybrid.defines.SSR_STEPS = quality === 'ultra' ? 32 : quality === 'high' ? 25 : 19
+    this.mat.hybrid.needsUpdate = true
     this.mat.volume.defines = {
       STEPS: p.steps,
       AO_TAPS: p.ao,
@@ -645,6 +698,7 @@ export class TeaRenderer {
     this.compactAA = quality === 'compact'
     this.mat.out.defines = this.compactAA ? { MOBILE_AA: 1 } : {}
     if (this.inspectable) this.mat.out.defines.INSPECT = 1
+    this.mat.out.defines.MIST_STEPS = this.compactAA ? 8 : quality === 'ultra' ? 28 : 16
     this.mat.out.needsUpdate = true
     this.invalidate()
     this.resize()
@@ -670,6 +724,7 @@ export class TeaRenderer {
     this.size.set(x, y)
     const prof = profiles[this.quality]
     this.frame.setSize(x, y)
+    this.hybrid?.setSize(this.compactAA ? 1 : x, this.compactAA ? 1 : y)
     this.samples = 0
     this.developed.setSize(this.compactAA ? 1 : x, this.compactAA ? 1 : y)
     for (const target of this.historyTargets) target.setSize(x, y)
@@ -897,11 +952,36 @@ export class TeaRenderer {
     this.water.rainWetness = weather.wetness
     const lightChange = Math.abs(u.uFlash.value - this.flash) + flashDelta
     u.uFlash.value = this.flash
+    this.vapour?.advance(dt)
+    u.uExtinction.value = this.vapour?.extinction ?? 0
     this.water.advance(dt, weather.rain)
+    const sheet = this.water.floor,
+      cover = this.environment.shelter
+    if (this.wetAtlas && (sheet !== this.wetAtlas.field || cover !== this.wetAtlas.shelter)) {
+      this.wetAtlas.dispose()
+      this.wetAtlas = undefined
+      u.uRoofScale.value = new Vector2(1, 1)
+      u.uWetGrid.value = new Vector4()
+      u.tShelter.value = cover?.texture ?? null
+    }
+    if (sheet) {
+      this.wetAtlas ??= new WetAtlas(sheet, cover)
+      this.wetAtlas.update(gpu)
+      u.uWetGrid.value = sheet.grid
+      u.uWetRect.value = sheet.rect
+      u.tShelter.value = this.wetAtlas.texture
+      u.uRoofScale.value = this.wetAtlas.scale
+    }
     u.uImpacts.value = this.water.count
-    u.uChannel.value = channels[this.channel]
+    const trace =
+      this.hybrid && !this.compactAA && this.reflectionMix > 0 && (!this.inspectable || this.divider <= 0)
+    u.uChannel.value = trace ? -1 : channels[this.channel]
+    u.uHybrid.value = clamp(this.reflectionMix, 0, 1)
+    u.tScene.value = this.frame.texture
     u.uDivider.value = this.divider
-    u.uExposure.value = look.exposure
+    this.sensor.parameters(u.uMeter.value, u.uSensor.value)
+    u.uFineHistory.value = this.temporalDetail
+    u.uExposure.value = look.exposure * this.sensor.gain(this.optics.fStop)
     u.uAuto.value = look.autoExposure
     // Planar reflections react immediately. Debounce the six-sided room
     // captures while a lighting control is being dragged. These settings
@@ -913,6 +993,7 @@ export class TeaRenderer {
       this.recaptureAt = time + 0.12
     }
     u.uGI.value = look.gi
+    u.uDirectionGain.value = clamp(this.directionality, 0, 2)
     u.uAO.value = look.ao
     u.uShafts.value = look.shafts
     u.uDensity.value = look.density * (1 + 0.48 * weather.clouds + 1.07 * weather.rain)
@@ -963,7 +1044,13 @@ export class TeaRenderer {
     this.primary.update(cam, cam.position)
     const heights = this.content.world.config.mirrors
     if (this.water.surfaces.size) {
-      this.waterPass ??= new WaterPass(u, this.floatHDR ? linear : encoded, this.inspectable, heights, this.frame)
+      this.waterPass ??= new WaterPass(
+        u,
+        this.floatHDR ? linear : encoded,
+        this.inspectable || !!this.hybrid,
+        heights,
+        this.frame,
+      )
       this.waterPass.prepare(this.water.surfaces, this.primary, cam.far)
     } else if (this.waterPass) {
       this.waterPass.dispose()
@@ -1010,11 +1097,19 @@ export class TeaRenderer {
     u.uCascade.value = this.waterPass?.hasCascade ?? false
     if (look.dust > 0) gpu.render(this.dust, cam)
     if (weather.rain > 0.002) {
-      this.rain ??= new RainField(this.uniforms, this.floatHDR ? linear : encoded, this.inspectable)
+      this.rain ??= new RainField(
+        this.uniforms,
+        this.floatHDR ? linear : encoded,
+        this.inspectable || !!this.hybrid,
+      )
       this.rain.draw(gpu, cam, this.compactAA, weather.rain)
     }
     p[8] = ox
     p[9] = oy
+    if (trace && this.hybrid) {
+      this.drawScreen(this.mat.hybrid, this.hybrid)
+      u.tScene.value = this.hybrid.texture
+    }
     this.drawScreen(this.mat.volume, this.volume)
     this.drawScreen(this.mat.glow, this.bloom)
     this.drawScreen(this.mat.halo, this.halo)
@@ -1065,6 +1160,9 @@ export class TeaRenderer {
     this.disposed = true
     this.environment.dispose()
     this.waterPass?.dispose()
+    this.hybrid?.dispose()
+    this.vapour?.dispose()
+    this.wetAtlas?.dispose()
     this.rain?.dispose()
     this.gpu.domElement.removeEventListener('webglcontextrestored', this.invalidate)
     for (const t of [

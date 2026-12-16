@@ -244,14 +244,16 @@ struct Scene {
         const float attenuation = 1.f - d2 / r2;
         return lamp.color * (attenuation * attenuation / std::max(.0001f, d2 + lamp.radius * lamp.radius));
     }
-    Vec direct(Vec p, Vec n, RNG &rng) const {
+    Vec direct(Vec p, Vec n, RNG &rng, Vec *moment = nullptr) const {
         Vec sum = {};
         for (const Lamp &lamp : lamps) {
             if (dot(lamp.position - p, n) < -lamp.radius)
                 continue;
             Vec wi;
             Vec intensity = illuminate(p, lamp, wi, rng);
-            sum = sum + intensity * std::max(0.f, dot(n, wi));
+            Vec incident = intensity * std::max(0.f, dot(n, wi));
+            if (moment) *moment = *moment + wi * dot(incident, {.2126f,.7152f,.0722f});
+            sum = sum + incident;
         }
         return sum;
     }
@@ -291,6 +293,7 @@ struct Chart {
 struct Sample {
     Vec color;
     float ao = 0;
+    Vec moment;
 };
 struct Pixel {
     uint8_t r, g, b, a;
@@ -490,9 +493,10 @@ struct Baker {
         });
         return pixels;
     }
-    vector<Pixel> lightmap() const {
+    vector<Pixel> lightmap(vector<Pixel> &directions) const {
         vector<Sample> samples(side * side), scratch(samples.size());
         vector<Pixel> out(samples.size());
+        directions.resize(samples.size(), {128,128,128,255});
         struct Row {
             int chart, y;
         };
@@ -507,7 +511,7 @@ struct Baker {
             for (int x = 0; x < c.width; x++) {
                 int dest = (int(c.y) + y) * side + int(c.x) + x;
                 RNG rnd = {mixbits(uint32_t(dest))};
-                Vec sum = {};
+                Vec sum = {}, moment = {};
                 float ao = 0, rotation = rnd.sample();
                 for (int k = 0; k < spp; k++) {
                     // Stratify the primary cosine hemisphere and jitter the
@@ -517,11 +521,13 @@ struct Baker {
                         std::clamp((y + .85f * (rnd.sample() - .5f)) / (c.height - 1), .00065f, .99935f);
                     Vec p = c.p + c.u * u + c.v * v + frame.n * .0025f;
                     Vec ray = frame.cosine((k + rnd.sample()) / spp, rotation + k * .61803398875f);
-                    sum = sum + scene.radiance(p, ray, rnd, depth, ao);
+                    Vec indirect = scene.radiance(p, ray, rnd, depth, ao);
+                    sum = sum + indirect;
+                    moment = moment + ray * dot(indirect, {.2126f,.7152f,.0722f});
                     if (!scene.lamps.empty())
-                        sum = sum + scene.direct(p, frame.n, rnd);
+                        sum = sum + scene.direct(p, frame.n, rnd, &moment);
                 }
-                samples[dest] = {sum * (1.f / spp), ao / spp};
+                samples[dest] = {sum * (1.f / spp), ao / spp, moment * (1.f / spp)};
             }
         });
         // Edge-aware a trous reconstruction. The support never crosses UV
@@ -534,7 +540,7 @@ struct Baker {
                 for (int x = 0; x < c.width; x++) {
                     int id = base + y * side + x;
                     float a = samples[id].ao, w = 0;
-                    Vec result = {};
+                    Vec result = {}, direction = {};
                     for (int j = -1; j <= 1; j++)
                         for (int k = -1; k <= 1; k++) {
                             int tx = x + k * step, ty = y + j * step;
@@ -545,9 +551,10 @@ struct Baker {
                             float weight =
                                 float((2 - std::abs(j)) * (2 - std::abs(k))) / (1.f + da * da * 65);
                             result = result + s.color * weight;
+                            direction = direction + s.moment * weight;
                             w += weight;
                         }
-                    scratch[id] = {result * (1.f / w), a};
+                    scratch[id] = {result * (1.f / w), a, direction * (1.f / w)};
                 }
             });
             scratch.swap(samples);
@@ -558,7 +565,15 @@ struct Baker {
                 for (int x = -1; x <= c.width; x++) {
                     int id =
                         b + std::clamp(y, 0, int(c.height) - 1) * side + std::clamp(x, 0, int(c.width) - 1);
-                    out[b + y * side + x] = encode(samples[id].color, samples[id].ao);
+                    int to = b + y * side + x;
+                    const Sample &s = samples[id];
+                    out[to] = encode(s.color, s.ao);
+                    // Filter energy and first moment with identical support, then
+                    // normalize. A dark sample must not overpower a bright one.
+                    float y0 = dot(s.color, {.2126f,.7152f,.0722f});
+                    Vec d = s.moment * (1.f / std::max(.0001f, y0));
+                    auto byte = [](float k){return uint8_t(128 + std::round(126 * std::clamp(k,-1.f,1.f)));};
+                    directions[to] = {byte(d.x),byte(d.y),byte(d.z),255};
                 }
         }
         return out;
@@ -640,7 +655,9 @@ int main(int argc, char **argv) {
             std::printf("Contacts in %.2fs\n", elapsed());
             return 0;
         }
-        save(std::string(argv[2]) + ".map", b.lightmap());
+        vector<Pixel> directions;
+        save(std::string(argv[2]) + ".map", b.lightmap(directions));
+        save(std::string(argv[2]) + ".direction", directions);
         std::printf("Atlas %.2fs\n", elapsed());
         std::fflush(stdout);
         save(std::string(argv[2]) + ".probes", b.probes());

@@ -1,6 +1,6 @@
 # TeaEngine game development playbook
 
-Use this guide when building a game with **TeaEngine 0.1.0**. It follows a project from a blank brief to a tested browser build. The companion **engine reference** contains complete implementations of a room, a browser entry and an inspector. Find it at `docs/engine.md` in the starter or source checkout, and `README.md` in the installed SDK. [Relay](relay.md) is a runnable, tested replacement for the starter's gameplay.
+Use this guide when building a game with **TeaEngine 0.2.0**. It follows a project from a blank brief to a tested browser build. The companion **engine reference** contains complete implementations of a room, a browser entry and an inspector. Find it at `docs/engine.md` in the starter or source checkout, and `README.md` in the installed SDK. [Relay](relay.md) is a runnable, tested replacement for the starter's gameplay.
 
 | What you need | Start here |
 | --- | --- |
@@ -24,7 +24,7 @@ TeaEngine works best for rooms, courtyards, connected buildings and other scenes
 | --- | --- |
 | `TeaEngine-starter.zip` | Extract into a fresh game folder. This is the shortest path to editing a working game. |
 | Engine source checkout | At the repository root, run `npm ci` then `npm run starter`. Extract `release/TeaEngine-starter.zip` elsewhere. Building the starter runs the native solver. The template in `examples/starter` lacks the generated manifest, package and level. |
-| Existing TypeScript and Vite project | Put the SDK tarball in a local `vendor/` directory. For version 0.1.0 run `npm install ./vendor/tea-engine-core-0.1.0.tgz` and `npm install -D tsx`. Follow the reference's Atrium example to create the room, HTML and entry. |
+| Existing TypeScript and Vite project | Put the SDK tarball in a local `vendor/` directory. For version 0.2.0 run `npm install ./vendor/tea-engine-core-0.2.0.tgz` and `npm install -D tsx`. Follow the reference's Atrium example to create the room, HTML and entry. |
 
 Use Node 22.12 or newer, npm and a WebGL 2 browser. In a clean extracted **starter**, run these commands from the directory containing `package.json`.
 

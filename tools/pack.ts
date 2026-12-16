@@ -382,6 +382,10 @@ function reducedStream(
 /** Validate at compile time. Limits here match WebGL 2 minimum dimensions
  * and the fixed number of shader samplers available on mobile devices. */
 export function validateWorld(world: World, library: TextureLibrary) {
+  for (const key of ['directional', 'hybrid'] as const) {
+    const value = world.config[key]
+    if (value !== undefined && typeof value !== 'boolean') throw Error('Use a boolean for ' + key)
+  }
   const contactRadius = world.config.contactRadius
   if (contactRadius !== undefined && (!Number.isFinite(contactRadius) || contactRadius <= 0 || contactRadius > 4))
     throw Error('Use a contact radius between zero and four metres')

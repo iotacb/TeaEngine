@@ -15,6 +15,25 @@ uniform sampler2DArray tAlbedo,tRelief;
 uniform sampler2D tWeather,tMirror,tPool,tContact;
 uniform vec4 uClimate;
 uniform float uDrift;
+uniform vec4 uWetRect,uWetGrid;
+float waterFilm(vec3 p){
+  if(uWetGrid.x<1.)return -1.;
+  vec2 q=(p.xz-uWetRect.xy)*uWetRect.zw;
+  if(any(greaterThan(abs(q-.5),vec2(.5))))return -1.;
+  vec2 grid=q*uWetGrid.xy-.5;
+  float sum=0.,w=0.;
+  for(int k=0;k<4;k++){
+    vec2 a=floor(grid)+vec2(k&1,k>>1);
+    vec2 idx=clamp(a,vec2(0.),uWetGrid.xy-1.)+vec2(0.,uWetGrid.w);
+    vec2 rg=texelFetch(tShelter,ivec2(idx),0).rg;
+    float h=(rg.g*255.-128.)*.004+uWetGrid.z;
+    vec2 weights=1.-abs(a-grid);
+    if(rg.g>.002&&abs(p.y-h)<.085){
+      w+=weights.x*weights.y;sum+=weights.x*weights.y*rg.r;
+    }
+  }
+  return w>0.?sum/w:-1.;
+}
 uniform float uAO,uContactScale;
 uniform sampler2DShadow tShadow,tTorch,tDynamic;
 uniform mat4 uDynamicMatrix;
@@ -38,6 +57,11 @@ layout(location=0) out vec4 fragColor;
 #ifdef INSPECT
 layout(location=1) out vec4 inspection;
 uniform int uChannel;
+vec2 encodeSurface(vec3 n){
+  n/=max(1.e-6,abs(n.x)+abs(n.y)+abs(n.z));
+  vec2 xy=n.z<0. ? (1.-abs(n.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),n.xy)) : n.xy;
+  return xy*.5+.5;
+}
 vec3 visualize(vec3 light){return sqrt(max(vec3(0.),light)/(.37+max(vec3(0.),light)));}
 #endif
 
@@ -257,7 +281,8 @@ void main() {
     outside=smoothstep(-.097,-.015,vP.y-top);
     if(abs(n.y)<.7)outside=max(outside,.79*smoothstep(-.19,.0,vP.y-coverAt(vP.xz+n.xz*.61)));
   }
-  float filmWater=outside*uClimate.w;
+  float localFilm=horizontal&&!water?waterFilm(vP):-1.;
+  float filmWater=localFilm<0.?outside*uClimate.w:smoothstep(.0,.21,localFilm);
   float lightFacing=dot(n,uSun);
   float direct=sunVisibility(vP,leaf?uSun:n,abs(lightFacing));
   if(uDynamic>0.){
@@ -298,8 +323,13 @@ void main() {
     beads=(line*.4+bead)*rain*exposed*(1.-smoothstep(4.,14.,dist))*smoothstep(-.71,.26,sin(lane*47.6));
     gn=normalize(gn+(vec3(n.z,0.,-n.x)*across+vec3(0.,drop.y,0.))*beads*2.85);
   }
+  float dew=0.;
+  if(uExtinction>0.){
+    dew=smoothstep(.02,.53,moisture(vP).g);
+    beads+=dew*smoothstep(.49,.71,scuffs.b)*.7;
+  }
   float fresnel=.058+.83*pow(1.-sat(dot(view,gn)),5.)+.29*beads;
-  float film=.022+dirt*(.12+rough*.38)+.12*edge;
+  float film=clamp(.022+dirt*(.12+rough*.38)+.12*edge+.41*dew,0.,.86);
   float opacity=fresnel+(1.-fresnel)*film;
   vec3 ray=reflect(-view,gn);
   vec3 reflectedPart=localReflection(vP,ray,.04+rough*(.35+.74*dirt));
@@ -314,7 +344,9 @@ void main() {
   vec3 radiance=fresnel*reflectedPart+film*(1.-fresnel)*scattered+gi*beads*.44;
   fragColor=vec4(packLight(radiance/opacity),opacity);
   #ifdef INSPECT
-    inspection=uChannel==5?vec4(visualize(fresnel*reflectedPart),min(1.,opacity*2.7)):vec4(0.);
+    // The pane writes its own distance because it does not own opaque depth.
+    // Alpha 1 replaces the underlying receiver even on blended glass.
+    inspection=uChannel<0 ? vec4(encodeSurface(gn),log2(1.+max(0.,dot(cameraPosition-vP,uCamera[2].xyz)))/6.,1.) : uChannel==5?vec4(visualize(fresnel*reflectedPart),min(1.,opacity*2.7)):vec4(0.);
   #endif
   #else
   // Finite-radius visibility is shared across all lighting states. Static
@@ -332,12 +364,16 @@ void main() {
   if(abs(n.y)<.8)weatherUV=vec2(vP.x+vP.z+vP.y*.034,vP.y+.07*vP.z);
   vec3 weather=texture(tWeather,weatherUV*.126).rgb;
   vec3 grit=texture(tWeather,weatherUV*.386+vec2(.41,.21)).rgb;
-  vec3 relief=texture(tRelief,vec3(vUV,max(0.,vRelief))).xyz;
+  vec4 detail=texture(tRelief,vec3(vUV,max(0.,vRelief)));
+  vec3 relief=detail.xyz;
+  if(vRelief>=0. && detail.a<.986)rough=clamp((detail.a*255.-128.)/120.,.04,1.);
   float bump=vRelief<0.?0.:1.;
   if(fx==8.)bump=.12;
   if(fx==10.)bump=.33;
   vec2 slopes=(relief.xy*2.-1.)*bump;
   n=microNormal(geometric,slopes);
+  if(uDirectional && uDirectionGain>0. && vLM.x>0. && vRelief>=0.)
+    gi=directionalRadiance(vLM,geometric,n)*uGI;
   float height=mix(.5,relief.b,step(0.,vRelief));
   float chip=smoothstep(.56,.81,grit.y*.72+weather.r*.35+grit.z*.24);
   if(masonry){
@@ -383,6 +419,10 @@ void main() {
     float edge=(lower?.577:(fx==9.?.712:.655))-filmWater*(fx==9.?.142:.104);
     wet=uRain*vSurface.b*smoothstep(edge-.025,edge+.042,level);
     float damp=smoothstep(edge-.15,edge+.04,level);
+    if(localFilm>=0.){
+      wet=uRain*vSurface.b*smoothstep(.08,.94,localFilm+.19*(.5-height));
+      damp=smoothstep(.005,.35,localFilm);
+    }
     rgb*=1.-damp*.37;
     vec2 waves=texture(tWeather,vP.xz*.19+uTime*vec2(.002,.003)).gb-.5;
     ripple=(clamp(slopes,-.8,.8)*(.017-.014*wet)+waves*(lower?.0072:.005)+.003*(grit.xy-.5));
@@ -406,7 +446,11 @@ void main() {
     vec2 axis=uCamera[0].xz;
     ripple+=vec2(dot(wave,axis),dot(wave,vec2(axis.y,-axis.x)))*.32;
   }
-  rough=clamp(rough+(grit.b-.5)*.11,.095,1.);
+  // Match the specular lobe to subpixel normal variance. Otherwise a single
+  // scanned bump can alternate between peak and zero on successive frames.
+  vec3 nx=dFdx(n),ny=dFdy(n);
+  float variance=min(.126,.19*(dot(nx,nx)+dot(ny,ny)));
+  rough=clamp(sqrt(rough*rough+variance)+(grit.b-.5)*.11,.095,1.);
   vec3 albedo=pow(max(rgb,vec3(0.)),vec3(2.2));
   vec3 diffuse=albedo*(1.-metal*.9);
   vec3 f0=mix(vec3(.034),albedo,metal);
@@ -472,7 +516,11 @@ void main() {
     if(uChannel==6)channel=vec3(rough);
     if(uChannel==7)channel=(vLM.x>0.?vec3(.39,.92,.84):vec3(1.,.51,.22))*(.21+visualize(gi)*.94);
     if(uChannel==8)channel=vec3(1.-accessibility);
-    inspection=vec4(channel,1.);
+    float glancing=pow(1.-sat(dot(n,view)),4.);
+    float mask=(1.-smoothstep(.19,.62,rough))*(.089+.49*metal+.31*glancing);
+    if(horizontal)mask=mix(mask,.154+.31*glancing,wet);
+    if(leaf||fx==14.||fx==6.||water)mask=0.;
+    inspection=uChannel<0?vec4(encodeSurface(n),mask,min(rough,.9)):vec4(channel,1.);
   #endif
   // History based on camera motion cannot track independently moving
   // models. Keep their coverage in the existing scene alpha channel.

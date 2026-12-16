@@ -126,6 +126,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Foundry materials
+-----------------
+
+Concrete Floor 02, Wood Floor Deck and Rocky Terrain 02 by Poly Haven. CC0 1.0. https://polyhaven.com/license
+
 Cormorant Garamond
 ------------------
 

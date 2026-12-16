@@ -182,14 +182,26 @@ async function loadLighting(read: AssetReader, dir: string, world: WorldData, id
   const settings = base ? world.config : world.config.skies![id]
   const key = base ? world.transport : world.skyTransports![id]
   const lighting = await (await request(read, dir + 'lighting' + suffix + '.json')).json()
-  if (!key || !settings || lighting.transport !== key)
+  if (!key || !settings || lighting.transport !== key || !!lighting.directional !== !!world.config.directional)
     throw Error('Lighting is out of date. Re-bake ' + dir + id + '.')
-  const version = '?v=' + key.slice(0, 16) + '-' + lighting.samples + '-' + lighting.bounces
+  const version =
+    '?v=' +
+    key.slice(0, 16) +
+    '-' +
+    lighting.samples +
+    '-' +
+    lighting.bounces +
+    (lighting.directional ? '-dir' : '')
   const [nx, ny, nz] = world.config.grid.size
   const [map, vol] = await Promise.all(
     ['map', 'probes'].map(kind => pixels(read, dir + kind + suffix + '.webp' + version)),
   )
-  if (map.width !== world.atlas || map.height !== world.atlas || vol.width !== nx * ny || vol.height !== nz * 6)
+  if (
+    map.width !== world.atlas ||
+    map.height !== world.atlas * (lighting.directional ? 2 : 1) ||
+    vol.width !== nx * ny ||
+    vol.height !== nz * 6
+  )
     throw Error('Mismatched lighting dimensions in ' + dir + id)
   const lightmap = filtered(new DataTexture(map.data, map.width, map.height))
   // Put the six ambient faces along Y, typically the shortest grid axis.

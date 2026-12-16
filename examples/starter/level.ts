@@ -10,6 +10,8 @@ const brass = await assets.add('gold', 0xf3bd59, { properties: { rough: 0.26, me
 const floor = await assets.add('floor', 0x375661, { properties: { fx: FX.water, wet: 0.9, density: 10 } })
 const pearl = await assets.add('pearl', 0xffe6a1, { properties: { fx: FX.glow } })
 const world = new World({
+  directional: true,
+  hybrid: true,
   sun: { direction: [-0.71, 0.95, -0.35], energy: [6.5, 4.6, 2.4], sky: [0.67, 1, 1.52] },
   shadow: { target: [0, 1, 0], width: 25, height: 24 },
   grid: { origin: [-6, 0, -8], spacing: 0.65, size: [20, 12, 26] },

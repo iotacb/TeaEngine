@@ -10,12 +10,20 @@ import { launch } from './browser.mjs'
 mkdirSync('.work/proof', { recursive: true })
 const cwd = resolve('.work/check-starter')
 const entries = unzipSync(readFileSync('release/TeaEngine-starter.zip'))
-for (const file of ['AGENTS.md', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md', 'docs/water.md'])
+for (const file of [
+  'AGENTS.md',
+  'docs/engine.md',
+  'docs/gameplay.md',
+  'docs/relay.md',
+  'docs/water.md',
+  'docs/finishes.md',
+])
   assert.ok(entries[file], 'Missing starter documentation ' + file)
 assert.ok(entries['public/third-party.txt'])
 assert.ok(readFileSync('assets/TeaEngine-favicon.svg').equals(entries['public/assets/TeaEngine-favicon.svg']))
 assert.ok(entries['public/sun-court/world.tea'])
 assert.ok(entries['public/sun-court/lighting.json'])
+assert.equal(JSON.parse(new TextDecoder().decode(entries['public/sun-court/lighting.json'])).directional, true)
 for (const [file, data] of Object.entries(entries)) {
   assert.match(file, /^(?:[\w.-]+\/)*[\w.-]+$/)
   assert.ok(!file.split('/').includes('..'))
