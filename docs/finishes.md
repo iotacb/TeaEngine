@@ -54,6 +54,20 @@ The upper half of the new lightmap contains the original irradiance. The lower h
 
 Set `hybrid: true` when authoring to allocate an extra RGBA8 receiver and an HDR composition buffer. Glossy surfaces, glass and wet ground trace a view-space ray against current scene depth, refine a crossing and reject discontinuities. The existing room captures and planar reflections cover missing, occluded or off-screen samples. Use `r.reflectionMix` from 0 to 1 to change the weight. Compact mode skips tracing. An active inspector split reuses the attachment for diagnostics. A ray can only hit the foremost opaque surface. A glass pane can receive a reflection but cannot supply another pane’s hidden detail.
 
+### Adding a custom Three.js effect
+
+The engine's own materials write both attachments. If you add a custom object to `r.scene`, the fragment shader must also write location 1 when using hybrid reflections or an inspectable renderer. WebGL can otherwise reject the draw with `INVALID_OPERATION`. In a Three.js `ShaderMaterial`, reserve location 1 and write zero to leave an opaque custom effect out of reflection tracing. Keep your existing colour calculation at location 0.
+
+```glsl
+layout(location=1) out highp vec4 receiver;
+void main() {
+  receiver = vec4(0.0);
+  gl_FragColor = vec4(0.3, 0.1, 0.02, 0.0);
+}
+```
+
+With a GLSL 3 `RawShaderMaterial`, explicitly declare `layout(location=0) out vec4 color;` and write `color` instead of `gl_FragColor`. Match the engine's light encoding in either case. A custom shader that only runs in its own scene and render target is independent of these attachments.
+
 ## Water films
 
 ```ts
