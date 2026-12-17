@@ -3,6 +3,10 @@ import type { V2, V3 } from './types'
 
 import { WaterfallSimulation, type Waterfall } from './waterfall'
 import { WaterSpray } from './water-spray'
+import { WaterBubbles } from './water-bubbles'
+import { WaterVolume, type LiftOptions } from './water-volume'
+import type { WetFloor } from './wetness'
+import { WaterRim } from './water-rim'
 
 export interface WaterOptions {
   center: V3
@@ -22,11 +26,21 @@ export interface WaterOptions {
   /** Ripple speed in m/s and velocity damping per second. */
   speed?: number
   damping?: number
-  /** Maximum depth for foot contacts and local wave scale, in metres. */
+  /** Metres to the bed. Bounds underwater lighting and sets the wave and contact scale. */
   depth?: number
   /** Linear deep water tint and transmission distance in metres. */
   color?: V3
   clarity?: number
+  /** Strength of the screen-space refraction. Zero leaves the view unbent. */
+  refraction?: number
+  /** Concentration of existing light by waves, from 0 (off) to 4. Defaults to 1. */
+  caustics?: number
+  /** Reach in metres of reflected caustics on walls and ceilings above a basin. */
+  causticReach?: number
+  /** Multiplier for bubbles entrained by impacts and falls. */
+  bubbles?: number
+  /** Receive spray and wave wash on the floor surrounding a finite basin. */
+  spillTo?: WetFloor
   waterfalls?: Waterfall[]
 }
 
@@ -72,14 +86,41 @@ const unwashed = -10
 /** A damped 2D wave equation over a local grid, plus travelling deep-water
  * waves that continue outside the grid. All dimensions are in metres. */
 export class WaterSurface {
-  readonly level: number
+  readonly restLevel: number
+  private drawdown = 0
+  private transferring = false
+  /** @internal Include the returning crest until the basin settles. */
+  get displacementLimit() {
+    return this.transferring ? this.depth * 0.85 : Math.min(0.65, this.depth * 0.75)
+  }
+  /** Mean level for volume accounting. Use heightAt for the local waterline. */
+  get level() {
+    return this.restLevel - this.drawdown
+  }
+  private readonly area: number
+  private readonly cellArea: number
+  private readonly lifted: WaterVolume[] = []
+  get volumes(): readonly WaterVolume[] {
+    return this.lifted
+  }
   readonly width: number
   readonly length: number
   readonly depth: number
   readonly ocean: boolean
+  /** @internal Irregular banks require per-pixel coverage from the water mesh. */
+  readonly masked: boolean
   readonly seabed?: WaterOptions['seabed']
   readonly color: V3
   readonly clarity: number
+  readonly refraction: number
+  readonly caustics: number
+  readonly causticReach: number
+  readonly bubbles: number
+  /** @internal Allocated on the first injection or active waterfall. */
+  air?: WaterBubbles
+  get bubbleCount() {
+    return this.air?.count ?? 0
+  }
   readonly swell: number
   readonly columns: number
   readonly rows: number
@@ -117,8 +158,10 @@ export class WaterSurface {
   private nextWash = 0
   private active = false
   readonly falls: readonly WaterfallSimulation[]
-  /** @internal Allocated on the first breaking hull contact. */
+  /** @internal Allocated on the first breaking wave or contact. */
   spray?: WaterSpray
+  /** @internal Rim geometry and landings share the same floor elevations. */
+  readonly rim?: WaterRim
   readonly speed: number
   private readonly damping: number
   private readonly step: number
@@ -133,18 +176,31 @@ export class WaterSurface {
     if (!center.every(Number.isFinite) || !Number.isFinite(direction)) throw RangeError('Invalid water pose')
     if (!Number.isInteger(resolution) || resolution < 8 || resolution > 384)
       throw RangeError('Use 8 to 384 water cells')
-    this.level = center[1]
+    this.restLevel = center[1]
     this.width = positive(size[0], 'width')
     this.length = positive(size[1], 'length')
     this.left = center[0] - this.width / 2
     this.back = center[2] - this.length / 2
     this.ocean = options.ocean ?? false
+    this.masked = !!contains
     this.seabed = options.seabed
     if (this.seabed && !this.ocean) throw Error('Use seabed on an ocean and contains on a basin')
     if (this.ocean && contains) throw Error('A moving ocean grid cannot have a fixed mask')
+    if (this.ocean && options.spillTo) throw Error('Spill to a floor from a finite basin')
     this.depth = positive(options.depth ?? 1, 'depth')
     this.color = [...(options.color ?? [0.012, 0.17, 0.21])]
     this.clarity = positive(options.clarity ?? 2.4, 'clarity')
+    this.refraction = options.refraction ?? 1
+    this.caustics = options.caustics ?? 1
+    this.causticReach = options.causticReach ?? 0
+    this.bubbles = options.bubbles ?? 1
+    if (
+      ![this.refraction, this.caustics, this.bubbles].every(x => x >= 0 && x <= 4) ||
+      !Number.isFinite(this.causticReach) ||
+      this.causticReach < 0 ||
+      (this.causticReach && this.ocean)
+    )
+      throw RangeError('Invalid water optics or bubble density')
     this.swell = options.swell ?? 0
     if (!Number.isFinite(this.swell) || this.swell < 0 || !this.color.every(v => Number.isFinite(v) && v >= 0))
       throw RangeError('Invalid water swell or color')
@@ -161,6 +217,8 @@ export class WaterSurface {
     this.step = 1 / hz
     this.cells = new Float32Array(4 * this.columns * this.rows)
     if (this.seabed) this.lastWash = new Float32Array(this.columns * this.rows).fill(unwashed)
+    let area = 0,
+      wet = 0
     for (let j = 0; j < this.rows; j++)
       for (let i = 0; i < this.columns; i++) {
         let coverage = this.coverage(this.left + i * this.dx, this.back + j * this.dz)
@@ -173,7 +231,15 @@ export class WaterSurface {
               if (contains(this.left + (i + a / 3) * this.dx, this.back + (j + b / 3) * this.dz)) coverage += 1 / 9
         }
         this.cells[4 * (j * this.columns + i) + W] = coverage
+        if (coverage >= 0.5) {
+          wet++
+          area += (i && i < this.columns - 1 ? 1 : 0.5) * (j && j < this.rows - 1 ? 1 : 0.5)
+        }
       }
+    this.area = area * this.dx * this.dz
+    // The symmetric stencil exchanges equal amounts between neighbours.
+    // Assign each participating sample an equal share of the wet area.
+    this.cellArea = this.area / Math.max(1, wet)
 
     // kx, kz, amplitude, phase. Compress the short end smoothly instead
     // of forcing all short waves to the same wavelength on coarse grids.
@@ -193,6 +259,7 @@ export class WaterSurface {
       this.oscillators.push({ phase, omega: Math.sqrt(9.81 * k) })
     }
     this.falls = (options.waterfalls ?? []).map(options => new WaterfallSimulation(options, this.level))
+    if (options.spillTo) this.rim = new WaterRim(this, options.spillTo)
   }
 
   // The beach mask also carries signed depth in swell units. The solver
@@ -203,9 +270,13 @@ export class WaterSurface {
   }
 
   private sample(x: number, z: number, channel: number) {
-    const u = (x - this.left) / this.dx,
-      v = (z - this.back) / this.dz
-    if (u < 0 || v < 0 || u > this.columns - 1 || v > this.rows - 1) return 0
+    // Transforming a perimeter vertex back into grid coordinates can
+    // put it a few ulps past the last column, losing an entire lip.
+    const gx = (x - this.left) / this.dx,
+      gz = (z - this.back) / this.dz
+    if (gx < -1e-9 || gz < -1e-9 || gx > this.columns - 1 + 1e-9 || gz > this.rows - 1 + 1e-9) return 0
+    const u = clamp(gx, 0, this.columns - 1),
+      v = clamp(gz, 0, this.rows - 1)
     const i = Math.min(Math.floor(u), this.columns - 2),
       j = Math.min(Math.floor(v), this.rows - 2)
     const a = u - i,
@@ -223,7 +294,7 @@ export class WaterSurface {
   /** World-space surface elevation. Dry points have no elevation. */
   heightAt(x: number, z: number) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || (!this.ocean && this.sample(x, z, W) < 0.5)) return undefined
-    const height = this.level + this.sample(x, z, H)
+    const height = this.restLevel + this.sample(x, z, H)
     const bed = this.seabed?.(x, z) ?? -Infinity
     const elevation = height + this.swellAt(x, z, this.level - bed)
     return elevation > bed ? elevation : undefined
@@ -249,6 +320,184 @@ export class WaterSurface {
 
   foamAt(x: number, z: number) {
     return this.contains(x, z) ? this.sample(x, z, F) : 0
+  }
+
+  /** Test both the connected water column and any lifted water. */
+  submerged(point: V3) {
+    const [x, y, z] = point
+    if (!Number.isFinite(y)) return false
+    if (this.volumeAt(point)) return true
+    const h = this.heightAt(x, z)
+    return h !== undefined && y < h && y >= (this.seabed?.(x, z) ?? this.restLevel - this.depth)
+  }
+
+  /** The suspended body containing a world point, if any. */
+  volumeAt(point: V3) {
+    if (!this.lifted.length || point[1] < this.restLevel - this.depth) return
+    const surface = this.heightAt(point[0], point[2])
+    for (const volume of this.lifted) {
+      if (volume.contains(point) || (surface !== undefined && volume.joins(point, surface))) return volume
+    }
+  }
+
+  /** Inject a burst below the current surface. Returns the number accepted. */
+  aerate([x, y, z]: V3, count = 24, spread = 0.13) {
+    if (!Number.isInteger(count) || count < 0 || !Number.isFinite(spread) || spread < 0)
+      throw RangeError('Invalid bubble count or spread')
+    const h = this.heightAt(x, z)
+    if (
+      !count ||
+      h === undefined ||
+      !Number.isFinite(y) ||
+      y >= h ||
+      y < (this.seabed?.(x, z) ?? this.restLevel - this.depth)
+    )
+      return 0
+    return (this.air ??= new WaterBubbles()).emit(this, x, y, z, count, spread)
+  }
+
+  /** Lift part of a finite basin. Reserve enough water for every body
+   * to clear the surface while retaining at least half the basin depth. */
+  lift(x: number, z: number, options: LiftOptions) {
+    if (this.ocean) throw Error('Lift requires a finite basin')
+    const y = this.heightAt(x, z)
+    if (y === undefined || this.lifted.length >= 128) return
+    const drop = new WaterVolume([x, y, z], options)
+    let volume = drop.volume
+    for (const other of this.lifted) volume += other.volume
+    if (volume > this.area * this.depth * 0.5) return
+    this.lifted.push(drop)
+    this.balance()
+    return drop
+  }
+
+  private balance(moving = false) {
+    // The displaced cap changes as the waterline falls. Usually one
+    // iteration suffices. Bracket the root for a nearly full-width cap.
+    let lo = 0,
+      hi = this.depth * 0.5
+    for (let i = 0; i < 32; i++) {
+      let raised = 0
+      for (const drop of this.lifted) raised += drop.above(this.level)
+      const next = raised / this.area
+      if (Math.abs(this.drawdown - next) < 1e-8) {
+        this.drawdown = next
+        break
+      }
+      if (next > this.drawdown) lo = this.drawdown
+      else hi = this.drawdown
+      this.drawdown = i < 4 ? next : (lo + hi) * 0.5
+    }
+    for (const drop of this.lifted) this.transfer(drop, drop.above(this.level), moving)
+  }
+
+  // Exchange only the change in the emerged cap, at the lift or landing
+  // site. The wave solver carries it to the walls at the local wave speed.
+  // Follow the cross-section during a lift. On re-entry the water spreads
+  // away from the core, feeding a crest around the impact site.
+  private transfer(drop: WaterVolume, raised: number, moving = false) {
+    const change = drop.emerged - raised
+    if (!change) return
+    drop.emerged = raised
+    const { columns, rows, dx, dz, cells } = this
+    // The centroid and aspect of a horizontal slice change with its
+    // taper and shears. Follow those sections as they pass the waterline.
+    const [rx, ry, rz] = drop.radii
+    const [bx, bz, shear, taper] = drop.bend
+    const h = clamp((drop.waterline - drop.position[1]) / ry, -1, 1)
+    const k = h * h - 0.2
+    const x = drop.position[0] + rx * (bx * k + shear * ((1 - h * h) * 0.25 - 0.2))
+    const z = drop.position[2] + rz * bz * k
+    const u = clamp((x - this.left) / dx, 0, columns - 1)
+    const v = clamp((z - this.back) / dz, 0, rows - 1)
+    const aspect = Math.sqrt(rx / rz) * (1 + taper * h)
+    const inward = change > 0
+    let r = Math.max((inward ? 2.13 : 2.64) * drop.radius, 2.4 * Math.max(dx / aspect, dz * aspect))
+    // Enlarge a partial footprint at a wall or in shallow water. Avoid
+    // extracting more water than the wet samples can supply.
+    const sign = Math.sign(change)
+    const required = Math.max(Math.abs(change), drop.volume * 0.76) / this.cellArea
+    const maxRadius = 2 * (this.width + this.length) * Math.max(aspect, 1 / aspect)
+    let weight = 0
+    for (;;) {
+      const full = r >= maxRadius
+      const rx = (r * aspect) / dx,
+        rz = r / (aspect * dz)
+      const x0 = Math.max(0, Math.ceil(u - rx)),
+        x1 = Math.min(columns - 1, Math.floor(u + rx))
+      const z0 = Math.max(0, Math.ceil(v - rz)),
+        z1 = Math.min(rows - 1, Math.floor(v + rz))
+      let total = 0
+      for (let j = z0; j <= z1; j++) {
+        const zz = ((j - v) / rz) ** 2
+        for (let i = x0; i <= x1; i++) {
+          const p = 4 * (j * columns + i)
+          const q = ((i - u) / rx) ** 2 + zz
+          if (q >= 1 || cells[p + W] < 0.5) continue
+          const profile = full ? 1 : inward ? (1 - q) ** 2 * (0.18 + 5.2 * q) : (1 - q * q) ** 2
+          // A second nearby lift must use water which is still available.
+          const w = profile * Math.max(0, 0.76 * this.depth - sign * cells[p + H])
+          if (weight) cells[p + H] += (w * change) / (weight * this.cellArea)
+          else total += w
+        }
+      }
+      if (weight) break
+      if (total > 0 && (total >= required || full)) weight = total
+      else if (full) return
+      else r *= 1.5
+    }
+    this.transferring = true
+    this.active = true
+    this.revision++
+    if (moving && change * drop.velocity[1] < 0 && drop.radius > 0.18)
+      this.entrain(drop, change / drop.volume, x, z)
+  }
+
+  // Integrate momentum over the cap crossing the surface this step.
+  // The downflow hollows a cavity under the body. The displaced rim
+  // propagates out and the cavity closes into a second, upward surge.
+  private entrain(drop: WaterVolume, fraction: number, x: number, z: number) {
+    const speed = Math.min(9, Math.abs(drop.velocity[1]))
+    if (speed < 0.32) return
+    const entering = fraction > 0
+    const pressure = fraction * (speed - 0.32) * (entering ? 1.28 * (0.56 + drop.emerged / drop.volume) : 0.48)
+    const radius = drop.radius * (entering ? 1.52 : 1.45)
+    this.impulse(x, z, pressure, radius, Math.abs(pressure) * 0.063, false)
+    if (speed > 0.55) (this.spray ??= new WaterSpray()).exchange(this, drop, fraction)
+  }
+
+  private moveVolumes(dt: number) {
+    for (let i = this.lifted.length - 1; i >= 0; i--) {
+      const drop = this.lifted[i]
+      drop.advance(dt)
+      const [x, , z] = drop.position
+      const h = this.heightAt(x, z)
+      const ground = h === undefined ? this.rim?.floor.elevationAt(x, z) : undefined
+      // Sample across the contact patch. A narrow central jet must not
+      // jerk the entire neck upward when the drop hits.
+      const r = drop.radius * 0.72
+      drop.waterline =
+        h === undefined
+          ? (ground ?? this.level)
+          : (2 * h +
+              (this.heightAt(x - r, z) ?? h) +
+              (this.heightAt(x + r, z) ?? h) +
+              (this.heightAt(x, z - r) ?? h) +
+              (this.heightAt(x, z + r) ?? h)) /
+            6
+      const state = drop.contact(drop.waterline)
+      if (state === 'merged') {
+        this.transfer(drop, 0)
+        this.lifted.splice(i, 1)
+      }
+      if (state !== 'impact' || (h === undefined && ground === undefined)) continue
+      // Only the first touch makes a small, sharp capillary ring. The
+      // bulk impulse is distributed over the entire entry in transfer().
+      const kick = Math.min(2.3, drop.radius * (1.4 - drop.velocity[1]))
+      if (h !== undefined) this.disturb(x, z, kick, clamp(drop.radius * 0.66, 0.12, 0.59), kick * 0.17)
+      if (drop.radius > 0.18 && drop.velocity[1] < -1) (this.spray ??= new WaterSpray()).exchange(this, drop, 0)
+    }
+    this.balance(true)
   }
 
   /** Move an open-water interaction grid in whole cells, preserving the
@@ -300,6 +549,12 @@ export class WaterSurface {
     const kick = clamp(strength, -6, 6) * Math.min(1, this.depth * 3)
     if (!this.redistribute(x, z, r, 4 * kick, foam)) return false
     if (splash && Math.abs(strength) >= 0.85 && (radius <= 0.6 || this.ocean)) {
+      if (this.bubbles && this.depth > 0.065)
+        this.aerate(
+          [x, height - Math.min(0.75 * this.depth, r * 0.92, 0.83), z],
+          Math.ceil(Math.abs(kick) * 13 * this.bubbles),
+          Math.min(0.45, r * 0.7),
+        )
       if (this.ringCount === 8) {
         this.rings.copyWithin(0, 4)
         this.launchHeights.copyWithin(0, 1)
@@ -423,8 +678,12 @@ export class WaterSurface {
         if (!exposed || exposed(x, this.level, z)) this.disturb(x, z, 0.38, 0.105)
       }
       for (const fall of this.falls) fall.advance(this.step, this)
+      if (this.lifted.length) this.moveVolumes(this.step)
+      if (this.bubbles && this.falls.length) this.air ??= new WaterBubbles()
+      this.air?.advance(this.step, this)
       this.spray?.advance(this.step, this)
       if (this.active) this.integrate()
+      if (this.rim) this.rim.advance(this, this.step)
       if (this.lastWash && this.clock + 1e-8 >= this.nextWash) {
         this.trackWash(this.lastWash)
         this.nextWash = this.clock + 1 / 30
@@ -522,7 +781,7 @@ export class WaterSurface {
       az = step * (speed / this.dz) ** 2
     const decay = Math.exp(-this.damping * step),
       fade = Math.exp(-0.54 * step)
-    const limit = Math.min(0.65, this.depth * 0.75)
+    const limit = this.displacementLimit
     this.revision++
     // Reflect at solid neighbours (zero normal derivative). Update all
     // velocities before changing any heights so propagation is symmetric.
@@ -537,12 +796,28 @@ export class WaterSurface {
           (j && c[p - stride + W] >= 0.5 ? c[p - stride] - h : 0) +
           (j + 1 < rows && c[p + stride + W] >= 0.5 ? c[p + stride] - h : 0)
         c[p + V] = (c[p + V] + ax * x + az * z) * decay
+        // The cavity closes after the original body is gone. Shed the
+        // fast, upward part of this crest as a second, narrower splash.
+        if (this.transferring && c[p + V] > 1 && h + this.drawdown > 0.06 && this.spray) {
+          const rise = c[p + V]
+          const px = this.left + i * this.dx,
+            pz = this.back + j * this.dz
+          const y = this.restLevel + h + rise * step + this.swellAt(px, pz, this.depth)
+          this.spray.crest(this.time, px, y, pz, rise, step * this.cellArea)
+          c[p + F] = Math.min(1, c[p + F] + 1.61 * step * (rise - 1))
+        }
       }
-    let moving = false
+    let moving = false,
+      limited = false
     for (let j = 0, p = 0; j < rows; j++)
       for (let i = 0; i < columns; i++, p += 4) {
         const h = c[p] + c[p + V] * step
-        if (Math.abs(h) > limit) c[p + V] = 0
+        if (Math.abs(h) > limit) {
+          if (this.transferring) {
+            c[p + V] = (clamp(h, -limit, limit) - c[p]) / step
+            limited = true
+          } else c[p + V] = 0
+        }
         c[p] = clamp(h, -limit, limit)
         c[p + F] *= fade
         if (this.ocean) {
@@ -554,21 +829,54 @@ export class WaterSurface {
             c[p + F] *= absorb
           }
         }
-        if (!moving && (Math.abs(c[p + V]) > 0.0001 || Math.abs(c[p]) > 0.00001 || c[p + F] > 0.001)) moving = true
+        if (
+          !moving &&
+          c[p + W] >= 0.5 &&
+          (Math.abs(c[p + V]) > 0.0001 || Math.abs(c[p] + this.drawdown) > 0.00001 || c[p + F] > 0.001)
+        )
+          moving = true
       }
+    if (limited) this.balanceVelocity()
     // Swell and the waterfall animation have their own clock. Local waves
     // can sleep without freezing those or preventing the next rain impact.
     if (!moving) this.resetGrid()
   }
 
+  // Several coincident impacts can hit the safety limit on one side of
+  // a wave. Limit the opposite flow in the same proportion. This keeps
+  // its net volume zero without moving any resting cells at a distance.
+  private balanceVelocity() {
+    const { cells, step } = this
+    let up = 0,
+      down = 0
+    for (let i = V; i < cells.length; i += 4) {
+      const v = cells[i]
+      if (v > 0) up += v
+      else down -= v
+    }
+    const scale = Math.min(up, down) / Math.max(1e-12, up, down)
+    for (let i = V; i < cells.length; i += 4) {
+      const v = cells[i]
+      if (v > 0 === up > down) {
+        cells[i] = v * scale
+        cells[i - V] += step * (cells[i] - v)
+      }
+    }
+  }
+
   private resetGrid() {
     const c = this.cells
-    for (let i = 0; i < c.length; i += 4) c[i] = c[i + V] = c[i + F] = 0
+    for (let i = 0; i < c.length; i += 4) {
+      c[i] = this.drawdown && c[i + W] >= 0.5 ? -this.drawdown : 0
+      c[i + V] = c[i + F] = 0
+    }
     this.active = false
+    if (!this.lifted.length) this.transferring = false
     this.revision++
   }
 
   clear() {
+    this.lifted.length = this.drawdown = 0
     this.resetGrid()
     if (this.lastWash) {
       this.lastWash.fill(unwashed)
@@ -577,6 +885,8 @@ export class WaterSurface {
     }
     for (const fall of this.falls) fall.clear()
     this.spray?.clear()
+    this.rim?.clear()
+    this.air?.clear()
     this.remainder = this.drops = this.foamElapsed = this.ringCount = 0
     this.rng = random(5519)
   }

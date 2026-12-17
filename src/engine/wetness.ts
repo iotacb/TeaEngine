@@ -95,6 +95,12 @@ export class WetFloor {
       j = Math.floor((z - this.rect.y) / this.dz)
     return i >= 0 && i < this.nx && j >= 0 && j < this.nz ? i + j * this.nx : -1
   }
+  /** Ground elevation in world metres, excluding standing water.
+   * Sealed cells and points off the floor have no elevation. */
+  elevationAt(x: number, z: number) {
+    const height = this.terrain[this.cell(x, z)]
+    if (Number.isFinite(height)) return this.level + height * 0.001
+  }
   /** Spill a measured volume. Returns false outside the sheet or on a barrier. */
   pour(x: number, z: number, litres: number) {
     if (!Number.isFinite(litres) || litres < 0) throw Error('Use a positive spill volume')

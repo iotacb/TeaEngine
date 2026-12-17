@@ -7,6 +7,8 @@ export class ExplorerInput {
   private stick?: { id: number; x: number; y: number; r: number }
   private axes = [0, 0]
   private angular = [0, 0]
+  private lockedPointer = false
+  private firstMotion = true
   private controller = new AbortController()
   private active = false
   private canvas: HTMLCanvasElement
@@ -58,6 +60,7 @@ export class ExplorerInput {
     document.addEventListener(
       'pointerlockchange',
       () => {
+        this.resetLook()
         if (!document.pointerLockElement && this.active) this.onRelease?.()
         if (!this.active && this.locked) document.exitPointerLock()
       },
@@ -66,7 +69,8 @@ export class ExplorerInput {
     document.addEventListener(
       'mousemove',
       e => {
-        if (this.active && this.locked) this.rotate(e.movementX, e.movementY, 0.00205)
+        // Some browsers deliver only mouse events under pointer lock.
+        if (this.active && this.locked && !this.lockedPointer) this.lockedMotion(e)
       },
       opts,
     )
@@ -101,7 +105,16 @@ export class ExplorerInput {
     canvas.addEventListener(
       'pointermove',
       e => {
-        if (!this.active || this.locked) return
+        if (!this.active) return
+        if (this.locked) {
+          if (e.pointerType !== 'mouse') return
+          this.lockedPointer = true
+          const samples = e.getCoalescedEvents?.()
+          if (samples?.length) {
+            for (const sample of samples) this.lockedMotion(sample)
+          } else this.lockedMotion(e)
+          return
+        }
         const { stick, drag } = this
         if (stick?.id === e.pointerId) {
           const dx = e.clientX - stick.x,
@@ -188,6 +201,15 @@ export class ExplorerInput {
       opts,
     )
   }
+  private lockedMotion({ movementX: x, movementY: y }: MouseEvent) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || (!x && !y)) return
+    // Lock acquisition and cursor recentering can report a screen-sized
+    // displacement. Reject isolated warps before sensitivity is applied.
+    // Check individual samples so a fast sweep can still span a full turn.
+    const limit = this.firstMotion ? 80 : 256
+    this.firstMotion = false
+    if (Math.hypot(x, y) <= limit) this.rotate(x, y, 0.00205)
+  }
   private rotate(x: number, y: number, scale: number) {
     this.angular[0] += x * this.sensitivity * scale
     this.angular[1] += y * this.sensitivity * scale
@@ -211,10 +233,15 @@ export class ExplorerInput {
     this.pad.hidden = true
     this.knob.style.transform = ''
   }
-  reset() {
-    this.keys.clear()
+  private resetLook() {
+    this.firstMotion = true
+    this.lockedPointer = false
     this.drag = undefined
     this.angular = [0, 0]
+  }
+  reset() {
+    this.keys.clear()
+    this.resetLook()
     this.resetPad()
   }
   get locked() {

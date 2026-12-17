@@ -19,6 +19,7 @@
     "relight": "npm run cook && npm run bake -- meridian",
     "relight:foundry": "tsx examples/foundry/level.ts && npm run bake -- foundry",
     "relight:water": "tsx examples/water/level.ts && npm run bake -- water",
+    "relight:drift": "tsx examples/water/bathhouse.ts && npm run bake -- drift",
     "format": "prettier --write src examples tests tools index.html minimal.html water.html foundry.html vite.config.ts tsconfig.json package.json",
     "verify": "npm run test:native && npm run build && npm run test:example && npm run starter && npm run test:starter && npm run test:guide",
     "test:example": "node tools/check-example.mjs && node tools/check-foundry.mjs",

@@ -29,7 +29,8 @@ Open the address printed by Vite.
 | Example | What to try | Source |
 | --- | --- | --- |
 | Meridian · `/` | Walk with WASD, drag to look, press **G** for bounce light, **T** for a one-minute day and **K** to cycle the weather. Touch controls are included. | [Level](examples/meridian/world.ts) · [Game loop](examples/meridian/main.ts) |
-| Tidewater · `/water.html` | Press **1–6** to switch between Ocean, Sea, Waterfall, Puddles, Pool and Shore. Try **Flow** at `/water.html#waterfall` or watch foam fade on the sand at `/water.html#shore`. Steer or wade with **WASD**, drag to look, click or tap to splash and press **R** to reset. On touchscreens use the left thumb to move and the right to look. | [Water guide](docs/water.md) · [Level](examples/water/level.ts) · [Stream](examples/water/stream.ts) · [Game loop](examples/water/main.ts) · [API](docs/engine.md#interactive-water) |
+| Tidewater · `/water.html` | Press **1–7** for Ocean, Sea, Waterfall, Puddles, Pool, Shore and Drift. Try **Flow** at `/water.html#waterfall` or watch foam fade on the sand at `/water.html#shore`. Steer or wade with **WASD**, drag to look, click or tap to splash and press **R** to reset. On touchscreens use the left thumb to move and the right to look. | [Water guide](docs/water.md) · [Level](examples/water/level.ts) · [Stream](examples/water/stream.ts) · [Game loop](examples/water/main.ts) · [API](docs/engine.md#interactive-water) |
+| Tidewater · `/water.html#drift` | **G** lifts or releases the water, **V** floats inside it and **F** dives. Press **C** to visit the curtains. Drag the fabric, walk through it or throw a ball with **E**. **N** switches between day and night. | [Bathhouse](examples/water/bathhouse.ts) · [Game loop](examples/water/drift.ts) · [Cloth guide](docs/cloth.md) |
 | Foundry · `/foundry.html` | Walk around a working steam compressor. Press **1–3** to compare wet concrete, glazing and worn ceramic. Space spills water. Switch individual effects on and off. | [Rendering guide](docs/finishes.md) · [Workshop](examples/foundry/level.ts) · [Game loop](examples/foundry/main.ts) |
 | First frame · `/minimal.html` | Watch a rotating globe through a day and night. Start here to learn the runtime. | [TypeScript](examples/minimal.ts) · [HTML](minimal.html) |
 | Sun Court · [starter ZIP](https://github.com/iotacb/TeaEngine/releases/latest/download/TeaEngine-starter.zip) | Find three chimes. Open `/lab.html` in the starter to inspect lighting and save a look preset. | [Template](examples/starter/) · [Add a mission](docs/relay.md) |
@@ -77,7 +78,8 @@ await r.setWeather('rain', 4) // Blend to rain over four seconds
 | Surface effects | On-screen reflection traces with planar and room fallbacks, flowing rain films, drainage and local steam with condensation |
 | Camera | Exposure triangle, centre-weighted metering, adaptation, chromatic dispersion, sensor grain and cubic temporal reconstruction |
 | Real-time rendering | Custom GLSL material shading, filtered shadows, volumetric shafts, ambient occlusion, planar water reflections, ripples, HDR, exposure and bloom |
-| Interactive water | Displaced surfaces, queryable swell, breakers and wet sand, bow waves and spray, drifting foam, impact rings, masked puddles and volumetric waterfalls with terrain collisions and mist |
+| Interactive water | Displaced surfaces, refraction above and below water, rising bubbles, moving caustics, suspended volumes, surf, bow waves, foam, masked puddles and volumetric waterfalls |
+| Cloth | Pinned and pleated fabric, two-sided picking, wind, gravity, player capsules, actor boxes and custom moving contacts |
 | Environment | Blended skies, adjustable day length, clear skies, clouds, rain, thunderstorms and shelter |
 | Gameplay | First-person movement, keyboard, mouse and touch input, actors, browser audio and photography |
 | Inspection | Render passes, side-by-side comparison and exportable look presets in the starter |
@@ -92,7 +94,8 @@ TeaEngine works best in spaces with fixed architecture and moving props. Three.j
 | `npm run engine` | Create the installable SDK under `release/` |
 | `npm run starter` | Build the SDK, bake Sun Court and create `release/TeaEngine-starter.zip` |
 | `npm run relight` | Repack Meridian and replace its checked-in lighting |
-| `npm run relight:water` | Rebuild only Tidewater's geometry and lighting. Runtime water edits need no bake. |
+| `npm run relight:water` | Rebuild Tidewater's outdoor geometry and lighting. Runtime water edits need no bake. |
+| `npm run relight:drift` | Rebuild the bathhouse, its probes, daylight and night lighting. The included bake uses 256 samples and five bounces. |
 | `npm run relight:foundry` | Rebuild the workshop. The first run downloads three CC0 material sets from Poly Haven. |
 | `npm run test:native` | Compile the solver and run unit and light transport tests |
 | `npm run verify` | Run the native tests, build, exercise the examples and test the extracted starter and guide code in Chromium |
@@ -104,7 +107,8 @@ Building new lighting requires a C++17 toolchain. Install Visual Studio Build To
 - [Game development playbook](docs/gameplay.md) covers project structure, objectives, assets, controls, performance and deployment.
 - [Engine reference](docs/engine.md) walks through an authored room, the compiler, renderer, inspector and APIs.
 - [Surfaces and light](docs/finishes.md) describes the Foundry example and the 0.2 rendering features.
-- [Interactive water](docs/water.md) adds a puddle to Sun Court and covers pools, lakes, waterfalls, boat wakes and breaking waves. Run `npm run starter` in this checkout to build a ZIP with the matching water API.
+- [Interactive water](docs/water.md) adds a puddle to Sun Court and covers pools, diving, suspended water, waterfalls, boat wakes and breaking waves.
+- [Interactive cloth](docs/cloth.md) covers hanging a curtain, moving collisions, grabbing a fold and resetting the cloth. Run `npm run starter` for a ZIP with both guides and the matching SDK.
 - [Relay](docs/relay.md) adds a mission, a reset and automated tests to the starter.
 - [Agent guide](AGENTS.md) maps changes to source files and verification commands.
 

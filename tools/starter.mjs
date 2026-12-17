@@ -19,7 +19,15 @@ mkdirSync(file('vendor'), { recursive: true })
 cpSync(bundle, file(vendor))
 cpSync('assets/TeaEngine-favicon.svg', file('public/assets/TeaEngine-favicon.svg'))
 notices(file('public'))
-const docs = ['LICENSE', 'docs/engine.md', 'docs/gameplay.md', 'docs/relay.md', 'docs/water.md', 'docs/finishes.md']
+const docs = [
+  'LICENSE',
+  'docs/engine.md',
+  'docs/gameplay.md',
+  'docs/relay.md',
+  'docs/water.md',
+  'docs/cloth.md',
+  'docs/finishes.md',
+]
 for (const path of docs) cpSync(path, file(path))
 const src = readdirSync('examples/starter')
 for (const part of src) cpSync('examples/starter/' + part, file(part))

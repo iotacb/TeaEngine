@@ -67,6 +67,7 @@ for (const [id, entry] of Object.entries(entries)) {
     import: './lib/' + id + '.mjs',
   }
 }
+const guides = ['gameplay.md', 'relay.md', 'water.md', 'cloth.md', 'finishes.md']
 const manifest = {
   name: '@tea-engine/core',
   version: root.version,
@@ -77,7 +78,7 @@ const manifest = {
   description: 'WebGL 2 lighting, world authoring and first-person gameplay for the browser',
   exports: api,
   bin: { 'tea-bake': './native/bake.mjs' },
-  files: ['lib', 'native', 'types', 'README.md', 'gameplay.md', 'relay.md', 'water.md', 'finishes.md'],
+  files: ['lib', 'native', 'types', 'README.md', ...guides],
   dependencies: Object.fromEntries(runtime.map(pkg => [pkg, deps[pkg]])),
   engines: { node: '>=22.12' },
 }
@@ -88,8 +89,7 @@ chmodSync(join(project, 'native/bake.mjs'), 0o755)
 const info =
   'TeaEngine\n\nImport @tea-engine/core from your browser app. Import @tea-engine/core/author and @tea-engine/core/compiler from Node.\n'
 writeFileSync(join(project, 'README.md'), existsSync('docs/engine.md') ? readFileSync('docs/engine.md') : info)
-for (const name of ['gameplay.md', 'relay.md', 'water.md', 'finishes.md'])
-  cpSync(join('docs', name), join(project, name))
+for (const name of guides) cpSync(join('docs', name), join(project, name))
 writeFileSync(join(project, 'package.json'), JSON.stringify(manifest, null, 2))
 if (!process.env.npm_execpath) throw Error('Use npm run engine to build the package')
 execFileSync(

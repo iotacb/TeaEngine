@@ -16,6 +16,7 @@ for (const file of [
   'docs/gameplay.md',
   'docs/relay.md',
   'docs/water.md',
+  'docs/cloth.md',
   'docs/finishes.md',
 ])
   assert.ok(entries[file], 'Missing starter documentation ' + file)
@@ -38,7 +39,7 @@ for (const command of [
   execFileSync(process.execPath, [process.env.npm_execpath, ...command], { cwd, stdio: 'inherit' })
 }
 assert.ok(existsSync(resolve(cwd, 'node_modules/@tea-engine/core/lib/index.mjs')))
-for (const file of ['gameplay.md', 'relay.md', 'water.md']) {
+for (const file of ['gameplay.md', 'relay.md', 'water.md', 'cloth.md']) {
   const installed = readFileSync(resolve(cwd, 'node_modules/@tea-engine/core', file))
   assert.ok(installed.equals(entries['docs/' + file]), 'SDK and starter disagree on ' + file)
 }

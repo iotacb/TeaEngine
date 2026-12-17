@@ -9,6 +9,8 @@ uniform mat4 uCamera,uLightMatrix;
 uniform highp sampler2DShadow tShadow;
 uniform float uPhase;
 uniform vec4 uSensor;
+uniform vec4 uMedium;
+uniform vec3 uDive;
 // Integrate only the part of the ray inside the simulated volume.
 vec3 scatterMist(vec3 c,vec3 ray,float distanceToSurface){
   vec3 start=uCamera[3].xyz;
@@ -166,6 +168,17 @@ void main(){
   color=mix(uFog,color,transmittance)+gold*phase*air.r*(46.*uDensity*1.72);
   color+=beam;
   if(uExtinction>0.)color=scatterMist(color,ray,dist);
+  if(uMedium.w>0.){
+    // Opaque geometry and the underside of a wave both write depth.
+    // Absorb only along the segment between the eye and that first hit.
+    vec3 p=uCamera[3].xyz+dist*ray;
+    float h=uDive.x-p.y;
+    color=focusBed(color,p,h,uSun,uEnergy,uDive.z,uDive.y,2.*uLens.y*z/uSize.y);
+    float opticalLength=dist/uMedium.w;
+    vec3 transmission=exp(-vec3(2.42,1.04,.78)*opticalLength);
+    vec3 inscatter=uMedium.rgb*(.16+.065*uEnergy+.19*towards);
+    color=mix(inscatter,color,transmission);
+  }
   color+=texture(tHalo,uv).rgb*uBloom*10.;
   vec2 optical=meter.rg;
   if(uFlare*optical.g>0.){

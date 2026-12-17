@@ -71,6 +71,11 @@ export class ActorLayer {
   get count() {
     return this.instances.size
   }
+  /** @internal Current visible bounds after sync, including non-casters. */
+  intersects(box: Box3) {
+    for (const actor of this.instances) if (box.intersectsBox(actor.bounds)) return true
+    return false
+  }
   spawn(name: string) {
     const templates = this.templates.get(name)
     if (!templates) throw Error('Unknown Tea model ' + name)
@@ -82,12 +87,16 @@ export class ActorLayer {
   despawn(actor: Actor) {
     if (!this.instances.has(actor)) return
     actor.traverse(child => {
-      if (child instanceof Actor) this.instances.delete(child)
+      if (child instanceof Actor) {
+        child.bounds.makeEmpty()
+        this.instances.delete(child)
+      }
     })
     actor.removeFromParent()
     this.dirty = 7
   }
   clear() {
+    for (const actor of this.instances) actor.bounds.makeEmpty()
     this.root.clear()
     this.instances.clear()
     this.dirty = 7

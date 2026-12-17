@@ -2,14 +2,37 @@ precision highp float;
 precision highp sampler2D;
 precision highp sampler2DShadow;
 uniform sampler2D tUnder,tFloor,tWeather,tMirror,tPool;
+#if !defined(LIFT) && !defined(OCEAN) && !defined(CASCADE)
+uniform sampler2D tBackdrop,tBackdropDepth;
+uniform bool uBackdrop;
+#endif
 uniform sampler2DShadow tShadow,tDynamic;
 uniform mat4 uCamera,uMirror,uPool,uLightMatrix,uDynamicMatrix;
 uniform vec3 cameraPosition,uSun,uEnergy,uSky,uHorizon,uWaterOrigin,uWaterColor;
-uniform vec2 uNearFar,uSize;
+uniform vec2 uNearFar,uSize,uLens;
+uniform vec2 uWaterSpan;
 uniform float uWaterTime,uSwell,uClarity,uWind,uShadows,uRain,uDynamic,uWaterDepth;
+uniform float uRefraction,uCaustics;
 uniform int uMirrorIndex;
+uniform vec2 uPlanes;
 in vec3 vP;
 in vec2 vSlope,vFilm;
+#ifdef LIFT
+uniform float uBubbles,uClip;
+uniform bool uReflectDrops;
+uniform sampler2D tScene,tSceneDepth;
+in vec3 vN;
+in float vBlend,vRush;
+flat in vec3 vCentre,vRadii;
+flat in vec4 vBend;
+flat in vec2 vJoin;
+vec3 lens(vec3 normal,out float weight);
+bool interiorHit(vec3 dir,float z,vec2 screen,inout float path,out vec2 uv);
+vec3 scenePoint(vec2 uv){
+  float z=uNearFar.x*uNearFar.y/mix(uNearFar.y,uNearFar.x,textureLod(tFloor,uv,0.).r);
+  return cameraPosition+mat3(uCamera)*vec3((uv*2.-1.)*uLens,-1.)*z;
+}
+#endif
 #ifdef OCEAN
 in float vSpan;
 #endif
@@ -58,18 +81,78 @@ float visibility(){
 float depth(vec2 uv){
   return uNearFar.x*uNearFar.y/mix(uNearFar.y,uNearFar.x,texture(tFloor,uv).r);
 }
+#if !defined(CASCADE)
+// Separate depth taps may lie on entirely different surfaces. Light
+// each at its own position before filtering the two radiances.
+vec3 bedSample(vec2 uv,float z,float amount){
+  vec3 color=unpackLight(textureLod(tUnder,uv,0.).rgb);
+  if(amount<=0.)return color;
+  vec3 p=cameraPosition+mat3(uCamera)*vec3((uv*2.-1.)*uLens,-1.)*z;
+  float h=uWaterOrigin.y-p.y;
+  return focusBed(color,p,h,uSun,uEnergy,uWaterTime,amount,2.*uLens.y*z/uSize.y);
+}
+// Colour is bilinear while depth is nearest. Check the same four
+// texels to keep a bright foreground rim out of an otherwise valid tap.
+float nearestDepth(vec2 uv){
+  vec2 c=(floor(uv*uSize-.5)+.5)/uSize;
+  vec2 d=1./uSize;
+  return min(min(depth(c),depth(c+d)),min(depth(c+vec2(d.x,0.)),depth(c+vec2(0.,d.y))));
+}
+#ifndef OCEAN
+// Integrate illumination along the refracted column. Thin obstructions
+// should cast a soft shaft through a pool, not a cut-out on its surface.
+float columnLight(vec3 dir,float path,float front){
+  if(uShadows<=0.)return 1.;
+  vec2 stepXZ=(dir.xz-dir.y*waterSlope(uSun))*min(3.,path)*.2;
+  vec3 start=(uLightMatrix*vec4(vP+vec3(0.,.016,0.),1.)).xyz;
+  vec3 stepUV=mat3(uLightMatrix)*vec3(stepXZ.x,.0,stepXZ.y);
+  float light=0.;
+  for(int i=0;i<5;i++){
+    vec3 st=start+(float(i)+.5)*stepUV;
+    light+=all(lessThan(abs(st-.5),vec3(.5)))?textureGrad(tShadow,st,vec2(0.),vec2(0.)):1.;
+  }
+  return mix(front,mix(1.,light*.2,uShadows),.88);
+}
+// Project the lip of a finite pool into the ray's image. Gradually use
+// the remaining distance to a near edge instead of sampling dry tiles
+// and snapping back to an unbent view of the floor.
+float rimLimit(vec3 dir,vec3 delta){
+  vec2 nearest=clamp(cameraPosition.xz,uWaterOrigin.xz,uWaterOrigin.xz+uWaterSpan);
+  vec2 toEdge=nearest-cameraPosition.xz;
+  vec2 side=sign(toEdge);
+  float above=max(.0,cameraPosition.y-uWaterOrigin.y-min(.24,.17*uWaterDepth));
+  vec2 margin=(dir.xz*above+toEdge*dir.y)*side;
+  vec2 change=(delta.xz*above+toEdge*delta.y)*side;
+  vec2 ratio=max(vec2(0.),-change)/max(vec2(.0001),margin);
+  return 1./(1.+1.5*dot(ratio,ratio));
+}
+#endif
+#endif
 vec3 reflection(vec2 bend,vec3 ray){
   vec3 sky=mix(uHorizon,uSky,smoothstep(0.,.57,ray.y));
-  if(uMirrorIndex<0||uRain<=0.||cameraPosition.y<uWaterOrigin.y+.02)return sky;
-  vec4 q=(uMirrorIndex==0?uMirror:uPool)*vec4(vP.x,uWaterOrigin.y,vP.z,1.);
-  vec2 uv=.5+.5*q.xy/max(.01,q.w);
-  // Reduce distortion at the limits of the mirror before fading to
-  // sky. Otherwise both sides of a dark lake develop a bright fringe.
-  vec2 room=clamp(.5-abs(uv-.5),vec2(0.),vec2(.045));
-  uv+=clamp(bend,-room,room);
-  float edge=smoothstep(.5,.53,max(abs(uv.x-.5),abs(uv.y-.5)));
-  vec3 reflected=uMirrorIndex==0?texture(tMirror,uv).rgb:texture(tPool,uv).rgb;
-  return mix(unpackLight(reflected),sky,edge);
+  float height=uMirrorIndex==0?uPlanes.x:uPlanes.y;
+  vec3 radiance=sky;
+  if(uMirrorIndex<0||uRain<=0.||cameraPosition.y<height+.02){
+    vec3 local=localReflection(vP,ray,.08);
+    if(dot(local,local)>.000001)radiance=local;
+  }else{
+    // Reflect the sample about the capture plane. When one end of a
+    // pool rises, the other end keeps its own projected waterline.
+    float y=height;
+    #ifndef OCEAN
+    y+=clamp(height-vP.y,-.65,.65);
+    #endif
+    vec4 q=(uMirrorIndex==0?uMirror:uPool)*vec4(vP.x,y,vP.z,1.);
+    vec2 uv=.5+.5*q.xy/max(.01,q.w);
+    // Reduce distortion at the limits of the mirror before fading to
+    // sky. Otherwise both sides of a dark lake develop a bright fringe.
+    vec2 room=clamp(.5-abs(uv-.5),vec2(0.),vec2(.045));
+    uv+=clamp(bend,-room,room);
+    float edge=smoothstep(.5,.53,max(abs(uv.x-.5),abs(uv.y-.5)));
+    vec3 reflected=uMirrorIndex==0?textureLod(tMirror,uv,0.).rgb:textureLod(tPool,uv,0.).rgb;
+    radiance=mix(unpackLight(reflected),sky,edge);
+  }
+  return radiance;
 }
 
 #if defined(CASCADE) && !defined(SPRAY)
@@ -88,6 +171,12 @@ vec3 carry(vec2 p,vec2 velocity,vec2 scale,float time){
 #ifdef SPRAY
 in float vSeed;
 #endif
+#if defined(SHEET) || defined(CONTACT)
+uniform sampler2D tLiquid;
+#endif
+#ifdef CONTACT
+in vec3 vDisc;
+#endif
 #ifdef ROCK_BED
 uniform sampler2D tBed;
 uniform vec3 uBed;
@@ -104,6 +193,26 @@ bool insideRock(vec3 p){
 }
 #endif
 void main(){
+#ifndef CASCADE
+  // The shortened near plane affects clipping only. Reconstruct the
+  // same depth as the opaque pass, clamping the last few cm at the eye.
+  gl_FragDepth=max(0.,(1.-uNearFar.x*gl_FragCoord.w)*uNearFar.y/(uNearFar.y-uNearFar.x));
+#endif
+#ifdef LIFT
+  if(vFilm.y<.5||(uReflectDrops&&(vP.y<uClip-.025||vBlend<.24)))discard;
+  float weight;
+  // A free lens has two interfaces. Close to the waterline the far
+  // ray may stay in the basin instead. Continue it through the same
+  // opaque colour and depth as all the other waves.
+  vec3 glass=lens(vN,weight);
+  if(weight>=.9999||uReflectDrops){
+    fragColor=vec4(packLight(glass),.0);
+    #ifdef INSPECT
+    inspection=uChannel<0?vec4(0.):vec4(uChannel==2?normalize(vN)*.5+.5:sqrt(glass/(.37+glass)),1.);
+    #endif
+    return;
+  }
+#endif
 #ifdef ROCK_BED
   if(insideRock(vP))discard;
 #endif
@@ -111,16 +220,78 @@ void main(){
   float t=uWaterTime;
   float sun=visibility();
   vec3 foamLight=(.31*uSky+.16*uHorizon+.26*sun*uEnergy)*vec3(.78,.89,.93);
-#ifdef SPRAY
+#if defined(SHEET) || defined(CONTACT) || (!defined(CASCADE) && !defined(OCEAN))
+  // Aerated water also picks up the broad, indirect room lighting.
+  #ifdef SPRAY
+  bool aerated=true;
+  #else
+  bool aerated=vFilm.x>.025;
+  #endif
+  if(uRoomCount>0&&aerated){
+    vec3 indirect=localReflection(vP,vec3(.42,.88,.22),.96);
+    foamLight=.54*foamLight+.46*indirect+.027*uEnergy;
+  }
+#endif
+#ifdef SHEET
+  vec3 eye=normalize(cameraPosition-vP);
+  vec2 q=vSlope;
+  vec2 st=q*vec2(.21,.32)+vSeed*vec2(.71,.91);
+  vec3 mean=vec3(.576,.518,.507);
+  vec3 threads=texture(tWeather,st+vec2(.04,-.21)*vFilm.x).rgb-mean;
+  vec3 fine=texture(tWeather,st*3.1+threads.gb*.53).rgb-mean;
+  vec3 grain=texture(tWeather,vP.xy*.84+vP.z*.64+threads.rb+vSeed).rgb-mean;
+  vec3 n=normalize(cross(dFdx(vP),dFdy(vP)));
+  n=normalize(n+2.55*threads+1.23*fine+.81*grain);
+  if(dot(n,eye)<0.)n=-n;
+  float height=q.y+.11*sin(vSeed*13.+q.x*4.);
+  float edge=min(1.-abs(q.x),min(q.y,1.-q.y));
+  float holes=dot(threads,vec3(1.32,.81,-.32))+.78*fine.g+grain.b*.6;
+  float tear=1.02*vFilm.y+.32*height+holes+.36*q.x*q.x;
+  float coverage=(1.-smoothstep(.59,.82,tear))*(1.-smoothstep(.54,.91,vFilm.y));
+  coverage*=smoothstep(.0,.14,edge);
+  if(coverage<.01)discard;
+  vec3 ray=reflect(-eye,n);
+  vec3 environment=localReflection(vP,ray,.082);
+  if(dot(environment,environment)<.00001)environment=mix(uHorizon,uSky,smoothstep(.03,.78,ray.y));
+  float fresnel=.065+.87*pow(1.-clamp(dot(n,eye),0.,1.),3.);
+  vec2 bend=vec2(dot(n,uCamera[0].xyz),dot(n,uCamera[1].xyz));
+  vec2 uv=screen-bend*(.047*uRefraction/(1.+.42/gl_FragCoord.w));
+  vec3 behind=unpackLight(textureLod(tLiquid,uv,0.).rgb);
+  vec3 color=mix(behind*vec3(.78,.93,.97),environment,fresnel);
+  float air=smoothstep(-.35,.38,holes+grain.g+.08)*(.46+.42*vFilm.y);
+  vec3 froth=.36*foamLight+.085*uSky+.115*uHorizon+.028*uEnergy*(.16+.84*sun);
+  color=mix(color,froth*(.93+fine.r+grain.b),air);
+  color+=uEnergy*sun*pow(max(0.,dot(ray,uSun)),82.)*.35;
+  float opacity=coverage*(.57+.20*fresnel+.17*air);
+#elif defined(SPRAY)
   vec2 q=vSlope;
   float radius=dot(q,q);
   if(radius>=1.)discard;
   float opacity=1.-smoothstep(.0,1.,radius);
   vec3 color=foamLight+.38*uHorizon;
+#ifdef CONTACT
+  if(vSeed>=1.&&vFilm.y>0.){
+    // The projected bead is stretched along its velocity. Its outer
+    // rim reflects the room and a small sun disc catches one shoulder.
+    vec3 eye=normalize(cameraPosition-vP);
+    vec3 bead=normalize(eye*sqrt(1.-radius)+vDisc);
+    vec3 ray=reflect(-eye,bead);
+    vec3 light=localReflection(vP,ray,.067);
+    if(dot(light,light)<.00001)light=mix(uHorizon,uSky,smoothstep(-.4,.74,ray.y));
+    vec2 shift=vec2(dot(vDisc,uCamera[0].xyz),dot(vDisc,uCamera[1].xyz));
+    float spread=min(.065,vFilm.y*gl_FragCoord.w*3.1)*uRefraction;
+    vec3 behind=unpackLight(textureLod(tLiquid,screen-shift*spread,0.).rgb);
+    float glint=pow(max(0.,dot(bead,normalize(uSun+eye))),35.);
+    color=mix(behind*vec3(.69,.86,.92),light,.12+.71*radius*radius);
+    color+=foamLight*(.065+.18*radius)+sun*uEnergy*glint*.89;
+    opacity=(1.-smoothstep(.67,1.,radius))*(.76+.18*radius);
+  }else
+#endif
   if(vFilm.y<0.){
     vec3 froth=texture(tWeather,q*.12+vSeed*vec2(3.21,6.12)).rgb-.5;
     opacity*=vFilm.x*clamp(.28+froth.g*.56+froth.b*.38,.0,.55);
-    color*=.56+froth.r*.35;
+    color*=(.56+froth.r*.35)*(vSeed>1.?.51:1.);
+    if(vSeed>=1.)opacity*=1.-smoothstep(.08,.38,1.-vFilm.x);
   }else if(vFilm.y>.1){
     float age=1.-vFilm.x;
     vec2 uv=q*.13+vSeed*9.+vec2(.055,-.052)*age;
@@ -155,7 +326,7 @@ void main(){
   if(dot(n,view)<0.)n=-n;
   float fresnel=pow(1.-clamp(dot(n,view),0.,1.),3.);
   vec2 bend=vec2(dot(n,uCamera[0].xyz),dot(n,uCamera[1].xyz));
-  vec2 offset=screen-bend*.014;
+  vec2 offset=screen-bend*.014*uRefraction;
   if(depth(offset)<1./gl_FragCoord.w)offset=screen;
   vec3 bed=unpackLight(texture(tUnder,offset).rgb);
   vec3 ray=reflect(-view,n);
@@ -215,6 +386,13 @@ void main(){
   wind*=mix(1.,.34+1.29*rough,exposure);
   wind+=ringSlope(p,film);
 #ifndef OCEAN
+  // Broad, smooth folds between the shorter wind ripples. Use the same
+  // moving coordinates for the reflected image and the transmitted ray.
+  vec2 folds=p+b.rg*.19+a.gr*.23;
+  vec2 rippleSlope=vec2(
+    .58*cos(dot(folds,vec2(8.7,4.2))-t*2.7)+.42*cos(dot(folds,vec2(13.,-9.))+t*3.1),
+    .67*cos(dot(folds,vec2(-4.2,10.3))+t*2.54)+.33*cos(dot(folds,vec2(8.2,12.4))-t*3.44));
+  wind+=rippleSlope*(1.-film)*smoothstep(.0,.018,uSwell)*.041*(1.-smoothstep(8.,23.,dist));
   // Turbulence from a landing jet breaks up the reflected image even
   // in still air. The simulated current carries this detail into the lake.
   wind+=(fine.gb+.51*b.rg)*.21*smoothstep(.03,.74,vFilm.x)*(1.-film);
@@ -239,25 +417,137 @@ void main(){
   }
 #endif
   vec3 n=normalize(vec3(-slope.x+wind.x,1.,-slope.y+wind.y));
+#ifdef LIFT
+  vec2 shear=texture(tWeather,p*.54+vP.y*vec2(.4,.1)-vec2(.11,.072)*t).br-.5;
+  float throat=smoothstep(.0,.32,vBlend)*(1.-smoothstep(.41,.96,vBlend));
+  n=normalize(vN+vec3(wind.x,0.,wind.y)*(1.-vBlend)+throat*.19*vec3(shear,a.r)
+              +vRush*(.59*fine+.47*b));
+  elevation=clamp(elevation,-.12,.12);
+#endif
   vec2 bend=vec2(dot(n.xz,uCamera[0].xz),dot(n.xz,-uCamera[2].xz));
   float z=1./gl_FragCoord.w;
   float gap=max(0.,depth(screen)-z);
-  vec2 uv=screen-bend*min(.13,gap*.12);
-  // Reject refracted samples that cross a foreground silhouette.
+  bool submerged=!gl_FrontFacing;
+  vec3 face=submerged?-n:n;
+  vec3 through=refract(-view,face,submerged?1.333:1./1.333);
+  // Reproject a refracted ray at the estimated opaque depth. The depth
+  // buffer holds axial distance, not optical path length. Limit the
+  // excursion at grazing angles where the bed is hidden off screen.
+  vec3 local=transpose(mat3(uCamera))*through;
+  float travel=min(gap/max(.15,-local.z),submerged?4.:uWaterDepth/max(.24,-through.y));
+#ifdef LIFT
+  // An object crossing the liquid is not the bed. March the bent ray
+  // before accepting that object's depth, otherwise it appears twice.
+  float rise=submerged?0.:smoothstep(.025,.31,vBlend);
+  travel=mix(travel,min(5.,(uWaterDepth+vP.y-uWaterOrigin.y)/max(.2,-through.y)),rise);
+#endif
+  vec2 chart=(screen*2.-1.)*uLens;
+  vec2 offset=(local.xy+local.z*chart)*travel/(2.*uLens*max(.04,z-travel*local.z));
+  offset*=min(1.,.125/max(.001,length(offset)));
+  offset=mix(offset,-bend*min(.13,gap*.16),film)*uRefraction;
+  // Soft-limit each component towards its own screen edge. Clamping
+  // the lookup would stretch one row of pool tiles into a long stripe.
+  vec2 limit=max(vec2(.0001),mix(screen,1.-screen,step(vec2(0.),offset))*.57);
+  vec2 ratio=offset/limit;
+  offset*=inversesqrt(1.+ratio*ratio);
+#ifndef OCEAN
+  if(!submerged)offset*=rimLimit(mat3(uCamera)*vec3(chart,-1.),mat3(uCamera)*vec3(offset*2.*uLens,0.));
+#endif
+  vec2 uv=screen+offset;
+#ifdef LIFT
+  bool found=false;
+  if(rise>0.){
+    vec2 hit;
+    found=interiorHit(through,z,screen,travel,hit);
+    if(!found){
+      vec3 guess=scenePoint(uv);
+      float above=guess.y-uWaterOrigin.y;
+      hit=uv;
+      if(above>-.055){
+        // Move below an occluder in world space, including for a
+        // rolled camera. A room capture fills any remaining blind spot.
+        vec3 lower=transpose(mat3(uCamera))*(guess-cameraPosition-vec3(0.,above+.13,0.));
+        vec2 delta=.5+.5*lower.xy/(uLens*max(.001,-lower.z))-uv;
+        hit=clamp(uv+delta*min(1.,.13/max(.001,length(delta))),vec2(.003),vec2(.997));
+      }
+    }
+    uv=mix(uv,hit,rise);
+  }
+#endif
+  // A candidate in front of this interface is never part of the bed.
+  // Feather large discontinuities rather than dragging silhouettes.
   float bentDepth=depth(uv)-z;
-  if(bentDepth<0.||bentDepth>gap*1.6+.15)uv=screen;
-  vec3 bed=unpackLight(texture(tUnder,uv).rgb);
-  vec3 trans=exp(-vec3(2.4,1.05,.82)*gap/uClarity);
+  float valid=smoothstep(.0,.065,bentDepth)*(1.-smoothstep(gap*1.44+.09,gap*1.8+.28,bentDepth));
+#ifdef LIFT
+  valid=mix(valid,smoothstep(-.02,.08,bentDepth),rise);
+#endif
+  float focus=submerged?0.:uCaustics*(1.-film);
+  vec3 bed=bedSample(uv,z+bentDepth,focus);
+  #if !defined(LIFT) && !defined(OCEAN)
+  if(uBackdrop&&!submerged){
+    float nearest=nearestDepth(uv)-z;
+    if(nearest<.065){
+      float d=textureLod(tBackdropDepth,uv,0.).r;
+      float behind=uNearFar.x*uNearFar.y/mix(uNearFar.y,uNearFar.x,d)-z;
+      if(behind>max(.065,nearest+.045)){
+        float weight=smoothstep(.0,.065,nearest);
+        bed=mix(unpackLight(textureLod(tBackdrop,uv,0.).rgb),bed,weight);
+        bentDepth=mix(behind,bentDepth,weight);
+        valid=1.;
+      }
+    }
+  }
+  #endif
+  if(valid<.999)bed=mix(bedSample(screen,z+gap,focus),bed,valid);
+  float path=max(0.,mix(gap,bentDepth,valid))/max(.43,-local.z);
+  vec3 trans=exp(-vec3(2.4,1.05,.82)*path/uClarity);
+#ifdef LIFT
+  if(rise>0.&&!found){
+    float miss=smoothstep(-.28,.02,scenePoint(uv).y-uWaterOrigin.y);
+    if(miss>0.){
+      vec3 probe=localReflection(vP,through,.06);
+      if(dot(probe,probe)>.000001)bed=mix(bed,probe,rise*miss);
+    }
+  }
+#endif
 #ifdef SURF
   // The bottom may end below the surf. Fade it into the water colour
   // before the refraction tap can jump from submerged sand to the sky.
   trans*=1.-smoothstep(.68,1.33,gap/uClarity);
 #endif
-  vec2 caustics=texture(tWeather,p*.21+.063*b.rg+t*vec2(.019,-.023)).rg-.5;
-  float caustic=pow(max(0.,1.-abs(caustics.g+a.g+.18*fine.g)*3.2),5.);
-  bed*=(1.-.68*film)*(1.+sun*.67*caustic*smoothstep(0.,.36,gap));
+  if(submerged){
+    // At the critical angle Snell's transmission cone closes. A room
+    // capture supplies the submerged return ray outside the cone.
+    vec3 bounced=reflect(-view,face);
+    vec3 returnLight=localReflection(vP,bounced,.08);
+    vec3 inner=mix(uWaterColor*(.38*uSky+.16*uEnergy),returnLight,dot(returnLight,returnLight)>.000001?.68:.0);
+    float incidence=clamp(dot(view,face),0.,1.);
+    float window=smoothstep(.65,.683,incidence);
+    float fresnel=.021+.979*pow(1.-clamp(dot(through,n),0.,1.),5.);
+    vec3 exitLight=bed;
+    if(uRoomCount>0&&window>.0){
+      vec3 roomLight=localReflection(vP,through,.022);
+      if(dot(roomLight,roomLight)>.000001)
+        exitLight=mix(exitLight,roomLight,.54*min(1.,uRefraction)*clamp(length(offset)*18.,0.,1.));
+    }
+    vec3 under=mix(inner,exitLight,window*(1.-fresnel));
+    under=mix(under,foamLight*.49,clamp(.65*vFilm.x,.0,.78));
+    #ifdef LIFT
+    under=mix(under,glass,weight);
+    #endif
+    fragColor=vec4(packLight(under),0.);
+    #ifdef INSPECT
+    inspection=uChannel<0?vec4(0.):vec4(uChannel==2?face*.5+.5:sqrt(under/(.37+under)),1.);
+    #endif
+    return;
+  }
+  bed*=1.-.68*film;
   float crest=elevation/max(.08,uSwell);
-  vec3 body=uWaterColor*(.46*uSky+.16*sun*uEnergy)*max(.3,.86+.48*crest);
+  float scatter=.115*sun;
+  #ifndef OCEAN
+    if(film<1.)scatter=mix(.077*columnLight(through,path,sun),scatter,film);
+  #endif
+  vec3 body=uWaterColor*(.46*uSky+(.045+scatter)*uEnergy)*clamp(.86+.48*crest,.3,1.44);
   vec3 ray=reflect(-view,n);
   vec3 reflected=reflection(bend*(.23+.16*film)/(1.+dist*.046),ray);
   float grazing=1.-clamp(dot(n,view),0.,1.);
@@ -290,6 +580,12 @@ void main(){
   float lace=1.-smoothstep(.012,.085,cells);
   float bubbles=.26+froth.r*.52+grit.g*.72+lace*.25;
   float churn=vFilm.x;
+#ifdef LIFT
+  // Only islands of whitewater ride up the entering face. Break them
+  // up vertically as well as over the horizontal foam coordinates.
+  vec3 streaks=texture(tWeather,p*.68+vP.y*vec2(.29,-.47)+.18*grit.gr).rgb-.5;
+  churn*=1.+vRush*clamp(streaks.g+1.6*streaks.r-.32,-.95,.36);
+#endif
   float foam=smoothstep(.29,.83,churn*.84+.18+bubbles*.47-cells*1.57)*smoothstep(.025,.25,churn);
 #ifdef SURF
   // Signed water depth at the sand and distance to the actual opaque
@@ -315,6 +611,16 @@ void main(){
   foam*=1.-film*.88;
   color=mix(color,foamLight*(.63+.59*bubbles),clamp(foam,0.,.92));
   color*=mix(1.,.71,film*(1.-smoothstep(.5,.91,vFilm.y)));
+#ifdef LIFT
+  color=mix(color,glass,weight);
+#endif
+#ifdef OVERFLOW
+  // Resolve the shallow leading edge against the wet stone. A small
+  // variation in thickness breaks up its foam into discontinuous lace.
+  float thickness=gap*max(.1,view.y);
+  float wash=smoothstep(.002,.105,thickness+.024*grit.b+.032*froth.g);
+  color=mix(unpackLight(texture(tUnder,screen).rgb),color,wash);
+#endif
 #ifdef SURF
   // At zero thickness, resolve to the undistorted sand. The receding
   // film retains a grazing reflection but cannot paint a white cutout.

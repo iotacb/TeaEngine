@@ -3,9 +3,18 @@ export { TeaRuntime, useSmallLibrary, type Startup, type Tier } from './runtime'
 export { TeaRenderer, defaults, profiles, channels, type Channel, type Quality, type Look } from './renderer'
 export type { StillOptions } from './still'
 export { Actor, ActorLayer } from './actors'
+export {
+  Cloth,
+  ClothField,
+  type ClothOptions,
+  type ClothCollider,
+  type ClothContact,
+  type ClothSweep,
+} from './cloth'
 export { WaterField } from './water'
 export { WetFloor, type WetFloorOptions } from './wetness'
 export { WaterSurface, type WaterOptions } from './water-surface'
+export { WaterVolume, type LiftOptions } from './water-volume'
 export { WaterfallSimulation, type Waterfall } from './waterfall'
 export { waterTerrain } from './water-terrain'
 export { Vapour, type VapourOptions, type Vent } from './vapour'

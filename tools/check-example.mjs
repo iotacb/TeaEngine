@@ -1,5 +1,6 @@
 import { preview } from 'vite'
 import { launch } from './browser.mjs'
+import { checkDrift } from './check-drift.mjs'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 
@@ -174,9 +175,12 @@ try {
     false,
     0,
   ])
+  await checkDrift(page, touch)
   await touch.close()
   assert.deepEqual(issues, [])
-  console.log('Verified Meridian, the minimal scene and all six Tidewater views, including touch and stills.')
+  console.log(
+    'Verified Meridian, the minimal scene and all seven Tidewater views, including cloth, touch and stills.',
+  )
 } finally {
   await browser?.close()
   await server.close()

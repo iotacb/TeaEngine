@@ -19,10 +19,10 @@ float depth(vec2 p){
 vec3 reconstruct(vec2 uv){
   return vec3(((uv+uSubpixel)*2.-1.)*uLens,-1.)*depth(uv);
 }
-float occlusion(vec3 p,float jitter) {
+float occlusion(vec3 p,vec2 pixel,float jitter) {
   vec2 du=vec2(1./uSize.x,0.),dv=vec2(0.,1./uSize.y);
-  vec3 l=p-reconstruct(coord-du),r=reconstruct(coord+du)-p;
-  vec3 b=p-reconstruct(coord-dv),t=reconstruct(coord+dv)-p;
+  vec3 l=p-reconstruct(pixel-du),r=reconstruct(pixel+du)-p;
+  vec3 b=p-reconstruct(pixel-dv),t=reconstruct(pixel+dv)-p;
   vec3 n=normalize(cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t));
   float total=0.;
   float phi=jitter*6.2831853;
@@ -30,8 +30,8 @@ float occlusion(vec3 p,float jitter) {
   float radius=clamp(.24/(-p.z*uLens.y),.004,.15);
   for(int k=0;k<AO_TAPS;k++){
     float q=(float(k)+.53)/float(AO_TAPS);
-    vec2 uv=coord+axis*vec2(uSize.y/uSize.x,1.)*radius*(.07+.93*q*q);
-    vec3 d=reconstruct(uv)-p;
+    vec2 uv=pixel+axis*vec2(uSize.y/uSize.x,1.)*radius*(.07+.93*q*q);
+    vec3 d=reconstruct((floor(uv*uSize)+.5)/uSize)-p;
     float d2=dot(d,d);
     total+=max(dot(n,d)*inversesqrt(d2+.00008)-.13,0.)*max(0.,1.-d2*2.7);
     axis=mat2(-.73737,.67549,-.67549,-.73737)*axis;
@@ -70,9 +70,13 @@ float torchFog(vec3 ray,float len,float jitter){
   return (delta/a)*energy;
 }
 void main() {
-  vec3 v=reconstruct(coord);
+  // The reduced buffer can have an odd size over an even depth target.
+  // Centre the normal stencil on one actual depth texel. At a half-texel
+  // tie, rounding each neighbour independently can flatten a whole row.
+  vec2 pixel=(floor(coord*uSize)+.5)/uSize;
+  vec3 v=reconstruct(pixel);
   float jitter=fract(uPhase+52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  float ao=uAO>.0&&v.z>-38.?occlusion(v,jitter):1.;
+  float ao=uAO>.0&&v.z>-38.?occlusion(v,pixel,jitter):1.;
   if(uCascade){
     // Depth still belongs to the rocks. Attenuate their occlusion as
     // cascade coverage builds up. Moving solids and lakes start at zero.

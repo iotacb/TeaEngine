@@ -8,6 +8,10 @@ This repository contains the engine, Meridian gallery, minimal viewer and Sun Co
 2. Identify the deliverable. For a separate new game, extract `release/TeaEngine-starter.zip` into a fresh project directory. If missing, use Node 22.12+, `npm ci` and `npm run starter` here with a C++17 compiler. The starter includes its own lockfile, engine tarball, lighting, documentation and agent instructions. `examples/starter` alone is the template source.
 3. For an existing Vite game, run `npm run engine` here and install the generated `release/tea-engine-core-*.tgz` by its exact filename in that game's project. Use a new filename on updates so npm can distinguish local archives. For an engine change, work in this checkout and exercise a packaged consumer before handoff.
 
+## TeaEngine skill
+
+Use the globally installed `teaengine` skill to build, remodel or review TeaEngine locations. Invoke it with `$teaengine` in Codex or `/teaengine` in Claude Code. For new locations, start with ImageGen concepts from multiple angles, then follow the skill to reconstruct the scene in 3D, generate textures, bake lighting and compare the rendered views with the concepts.
+
 ## Where to work
 
 | Change | Source entry |

@@ -11,19 +11,25 @@ import {
 import { Vector3 } from 'three'
 import { discharge, fillStream, point } from './stream'
 import { beach } from './beach'
+import { startDrift } from './drift'
 
 const canvas = document.querySelector('canvas')!
 const output = document.querySelector('output')!
 const el = (id: string) => document.getElementById(id)!
 const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('nav button'))
 const query = new URLSearchParams(location.search)
+const scenes = ['#ocean', '#sea', '#waterfall', '#puddles', '#pool', '#shore', '#drift']
+const read = embeddedAssets()
+const initialScene = () => Math.max(0, scenes.indexOf(location.hash || (read ? '#drift' : '#ocean')))
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
 const start = { x: 24, y: 0.83, z: 4, pitch: -0.39, yaw: 0 }
 
-async function open() {
+async function open(initial: number) {
+  const drift = initial === 6
+  const world = drift ? 'drift' : 'water'
   const app = await TeaRuntime.create(canvas, {
-    world: 'water',
-    read: embeddedAssets(),
+    world,
+    read,
     compat: query.has('compat'),
     inspectable: query.has('channels'),
   })
@@ -44,6 +50,54 @@ async function open() {
   camera.updateProjectionMatrix()
   const input = new ExplorerInput(canvas, el('stick'))
   const walker = new Walker(new CollisionMap(r.content.world.colliders), start)
+  input.captureTab = false
+  input.resume(false)
+  const abort = new AbortController()
+  function choose(index: number) {
+    // An embedded srcdoc view has no addressable path of its own.
+    if (location.protocol !== 'about:' && location.hash !== scenes[index])
+      history.replaceState(null, '', scenes[index])
+    if (drift === (index === 6)) {
+      if (drift) resetDrift()
+      else select(index)
+      return
+    }
+    // Keep a single WebGL context across world switches. Release the
+    // departing controls, textures, material programs and geometry.
+    abort.abort()
+    input.dispose()
+    r.gpu.resetState()
+    app.dispose()
+    document.querySelector('footer')!.hidden = true
+    output.hidden = false
+    output.textContent = 'Opening Tidewater…'
+    void open(index).catch(failed)
+  }
+  const shortcuts = (key: string) => {
+    if (/^Digit[1-7]$/.test(key)) choose(Number(key[5]) - 1)
+    else if (key === 'KeyH') document.body.classList.toggle('clean')
+  }
+  window.addEventListener('hashchange', () => choose(initialScene()), { signal: abort.signal })
+  buttons.forEach((button, i) => {
+    button.setAttribute('aria-pressed', String(i === initial))
+    input.bind(button, () => choose(i))
+  })
+  el('pilot').hidden = el('source').hidden = drift
+  el('rain').hidden = drift
+  el('rain').setAttribute('aria-pressed', 'false')
+  el('drift-tools').hidden = !drift
+  app.after = () => {
+    output.hidden = true
+    document.querySelector('footer')!.hidden = false
+    app.after = undefined
+  }
+  let resetDrift: () => void
+  if (drift) {
+    resetDrift = startDrift(app, input, walker, canvas, shortcuts, abort.signal)
+    if (query.has('inspect')) Object.assign(window, { runtime: app, tea: r, walker, boat: undefined })
+    app.start()
+    return
+  }
   walker.onStep = (p, run) => water.disturb([p.x, p.y, p.z], run ? 2.3 : 1.55)
   const boat = r.actors.spawn('launch')
   const ring = r.actors.spawn('ring')
@@ -61,8 +115,11 @@ async function open() {
       size: [10, 12],
       resolution: 152,
       depth: 0.25,
-      clarity: 1.15,
-      swell: 0.021,
+      clarity: 1.8,
+      refraction: 1.16,
+      caustics: 1.16,
+      bubbles: 1.35,
+      swell: 0.032,
       damping: 1.38,
       color: [0.012, 0.23, 0.24],
       waterfalls: [
@@ -203,7 +260,6 @@ async function open() {
     }
     r.resetHistory()
   }
-  buttons.forEach((button, i) => input.bind(button, () => select(i)))
   input.bind(el('reset'), () => select(scene))
   input.bind(pilot, () => helm(!automatic))
   input.bind(el('rain'), () => {
@@ -217,42 +273,47 @@ async function open() {
   }
   input.onAction = key => {
     if (key === 'KeyR') select(scene)
-    if (key === 'KeyH') document.body.classList.toggle('clean')
     if (key === 'ZoomIn' || key === 'ZoomOut') range = clamp(range + (key === 'ZoomIn' ? -1 : 1), 6.5, 20)
-    if (/^Digit[1-6]$/.test(key)) select(Number(key[5]) - 1)
+    shortcuts(key)
   }
-  input.captureTab = false
-  input.resume(false)
   let tap: PointerEvent | undefined
-  canvas.addEventListener('pointerdown', e => {
-    tap = e
-  })
-  canvas.addEventListener('pointerup', e => {
-    if (!tap || tap.pointerId !== e.pointerId || Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 6)
-      return
-    // A scene shortcut and a tap can both arrive before the next draw.
-    camera.updateMatrixWorld()
-    const ray = new Vector3(
-      (e.clientX / canvas.clientWidth) * 2 - 1,
-      1 - (e.clientY / canvas.clientHeight) * 2,
-      0.5,
-    )
-      .unproject(camera)
-      .sub(camera.position)
-      .normalize()
-    if (ray.y >= -0.01) return
-    for (const body of water.surfaces) {
-      const p = camera.position
-      let d = (body.level - p.y) / ray.y
-      // Refine the ray hit for the moving ocean.
-      for (let i = 0; i < 3; i++) {
-        const h = body.heightAt(p.x + ray.x * d, p.z + ray.z * d)
-        if (h !== undefined) d = (h - p.y) / ray.y
+  canvas.addEventListener(
+    'pointerdown',
+    e => {
+      tap = e
+    },
+    { signal: abort.signal },
+  )
+  canvas.addEventListener(
+    'pointerup',
+    e => {
+      if (!tap || tap.pointerId !== e.pointerId || Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 6)
+        return
+      // A scene shortcut and a tap can both arrive before the next draw.
+      camera.updateMatrixWorld()
+      const ray = new Vector3(
+        (e.clientX / canvas.clientWidth) * 2 - 1,
+        1 - (e.clientY / canvas.clientHeight) * 2,
+        0.5,
+      )
+        .unproject(camera)
+        .sub(camera.position)
+        .normalize()
+      if (ray.y >= -0.01) return
+      for (const body of water.surfaces) {
+        const p = camera.position
+        let d = (body.level - p.y) / ray.y
+        // Refine the ray hit for the moving ocean.
+        for (let i = 0; i < 3; i++) {
+          const h = body.heightAt(p.x + ray.x * d, p.z + ray.z * d)
+          if (h !== undefined) d = (h - p.y) / ray.y
+        }
+        if (d < 0 || d > 42) continue
+        if (body.disturb(p.x + ray.x * d, p.z + ray.z * d, 4.3, body === sea ? 1.12 : 0.41, 0.95)) break
       }
-      if (d < 0 || d > 42) continue
-      if (body.disturb(p.x + ray.x * d, p.z + ray.z * d, 4.3, body === sea ? 1.12 : 0.41, 0.95)) break
-    }
-  })
+    },
+    { signal: abort.signal },
+  )
 
   function sail(dt: number, command: ReturnType<ExplorerInput['sample']>) {
     if (automatic && (command.forward || command.strafe)) helm(false)
@@ -323,8 +384,7 @@ async function open() {
     )
     camera.lookAt(x, 0.64, z)
   }
-  const scenes = ['#ocean', '#sea', '#waterfall', '#puddles', '#pool', '#shore']
-  select(Math.max(0, scenes.indexOf(location.hash)))
+  select(initial)
   app.before = (time, dt) => {
     const command = input.sample(dt)
     if (scene < 2) sail(dt, command)
@@ -348,15 +408,11 @@ async function open() {
       Math.atan((height(rx + 0.32, rz) - height(rx - 0.32, rz)) / 0.64),
     )
   }
-  app.after = () => {
-    output.hidden = true
-    document.querySelector('footer')!.hidden = false
-    app.after = undefined
-  }
   if (query.has('inspect')) Object.assign(window, { runtime: app, tea: r, walker, boat })
   app.start()
 }
-open().catch(error => {
+function failed(error: unknown) {
   output.textContent = 'Could not load Tidewater. ' + String(error)
   console.error(error)
-})
+}
+open(initialScene()).catch(failed)

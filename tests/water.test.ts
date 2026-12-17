@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { BufferAttribute, BufferGeometry } from 'three'
 import { WaterField } from '../src/engine/water'
 import { WaterSurface, type WaterOptions } from '../src/engine/water-surface'
+import { WetFloor } from '../src/engine/wetness'
 import { WaterfallGeometry } from '../src/engine/waterfall-geometry'
 import { terrainGrids, waterTerrain } from '../src/engine/water-terrain'
 import { Walker, CollisionMap } from '../src/engine/walk'
@@ -11,6 +12,416 @@ import { FX, Kind, type Chunk, type WorldData, type V3 } from '../src/engine/typ
 
 const level: WorldData = JSON.parse(readFileSync('public/meridian/world.json', 'utf8'))
 const pond: WaterOptions = { center: [0, 0, 0], size: [4, 3], resolution: 48, speed: 2, damping: 2 }
+
+test('air rises, stays in wet cells, pops and resets without disturbing the surface clock', () => {
+  const body = new WaterSurface({ ...pond, contains: x => x >= 0 })
+  assert.equal(body.bubbleCount, 0)
+  assert.equal(body.aerate([-0.5, -0.5, 0]), 0)
+  assert.equal(body.aerate([0.6, -2, 0]), 0)
+  assert.equal(body.aerate([0.6, 0.1, 0]), 0)
+  assert.equal(body.aerate([0.6, -0.6, 0], 24, 0), 24)
+  const air = body.air!
+  const start = air.data.slice()
+  body.advance(0)
+  assert.deepEqual(air.data, start)
+  body.advance(0.1)
+  assert.equal(air.count, 24)
+  for (let i = 1; i < 96; i += 4) assert.ok(air.data[i] > start[i])
+  body.prime(5)
+  assert.equal(air.count, 0)
+  body.disturb(0.6, 0, 3)
+  assert.ok(body.bubbleCount > 0)
+  body.aerate([0.6, -0.6, 0], 1000000)
+  assert.equal(body.bubbleCount, air.data.length / 4)
+  body.clear()
+  assert.equal(body.bubbleCount, 0)
+  const still = new WaterSurface({ ...pond, bubbles: 0 })
+  still.disturb(0, 0, 3)
+  assert.equal(still.air, undefined)
+})
+
+test('lifting, traversing and dropping water accounts for the displaced volume and waterline', () => {
+  const field = new WaterField(level, { data: [], width: 0, height: 0 })
+  const pool = field.add(pond)
+  assert.equal(field.mediumAt([0, -0.1, 0]), pool)
+  assert.equal(field.mediumAt([0, -1.1, 0]), undefined)
+  assert.equal(field.mediumAt([2.1, -0.1, 0]), undefined)
+  const drop = pool.lift(0, 0, { radius: 0.69, target: [0.2, 2.4, 0] })!
+  const small = pool.lift(1, 0, { radius: 0.14, target: [1, 1, 0] })!
+  assert.ok(pool.level < 0 && pool.level > -(drop.volume + small.volume) / 12)
+  for (let i = 0; i < 60; i++) {
+    field.advance(0.05)
+    const [a, b, c] = drop.radii
+    assert.ok(Math.abs(a * b * c - drop.radius ** 3) < 1e-8)
+  }
+  assert.ok(Math.abs(pool.level + (drop.volume + small.volume) / 12) < 1e-8)
+  assert.equal(field.mediumAt([0.2, 2.4, 0]), pool)
+  assert.equal(pool.volumeAt([0.2, 2.4, 0]), drop)
+  assert.equal(field.wetness([0.2, 2.4, 0]), 1)
+  const speed = drop.velocity[0]
+  assert.equal(field.disturb([0, 2.4, 0], 0.72), 1)
+  assert.ok(drop.velocity[0] > speed)
+  assert.equal(pool.ringCount, 0)
+  assert.equal(field.mediumAt([0, 0.25, 0]), undefined)
+  const pos = [...drop.position]
+  field.advance(0)
+  assert.deepEqual(drop.position, pos)
+  drop.impulse([1, 0, 0])
+  field.advance(0.1)
+  assert.ok(drop.position[0] > pos[0])
+  drop.release()
+  small.release()
+  pool.prime(1.5)
+  assert.equal(pool.volumes.length, 0)
+  assert.equal(pool.level, pool.restLevel)
+  assert.ok(pool.ringCount > 0 && pool.bubbleCount > 0)
+  pool.lift(0, 0, { radius: 0.34 })
+  field.clear()
+  assert.equal(pool.level, 0)
+  assert.equal(pool.volumes.length, 0)
+  assert.equal(pool.bubbleCount, 0)
+  assert.equal(pool.ringCount, 0)
+})
+
+test('a lift draws water locally and the return travels out to the far wall', () => {
+  const pool = new WaterSurface({
+    center: [0, 0, 0],
+    size: [8, 14],
+    depth: 2.4,
+    speed: 2.6,
+    resolution: 140,
+    damping: 1.04,
+  })
+  const drop = pool.lift(0, 0, { radius: 1.12, target: [0, 2.38, 0], submergence: 0.89 })!
+  const far = () => pool.heightAt(0, 6)!
+  const checkMean = () => {
+    let sum = 0
+    for (let i = 0; i < pool.cells.length; i += 4) sum += pool.cells[i]
+    assert.ok(Math.abs(sum / (pool.rows * pool.columns) + pool.restLevel - pool.level) < 1e-6)
+  }
+  assert.equal(pool.level, 0)
+  pool.prime(0.6)
+  assert.ok(pool.heightAt(0, 0)! < -0.15 && pool.level < 0)
+  assert.ok(Math.abs(far()) < 1e-7)
+  checkMean()
+  pool.prime(3.5)
+  assert.ok(far() < -0.025)
+  drop.release()
+  pool.prime(1.05)
+  assert.equal(pool.level, pool.restLevel)
+  assert.ok(pool.heightAt(0, 0)! > 0.1 && far() < -0.025)
+  checkMean()
+  // Follow the arriving crest and the trough behind it. Their phase
+  // depends on the shape of the cap and the returning spray.
+  let crest = -Infinity,
+    trough = Infinity
+  for (let i = 0; i < 60; i++) {
+    pool.advance(1 / 30)
+    if (far() > crest) {
+      crest = far()
+      trough = Infinity
+    } else trough = Math.min(trough, far())
+  }
+  assert.ok(crest > 0.01 && trough < -0.01)
+  pool.prime(3.5)
+  for (let i = 0; i < 30; i++) {
+    pool.advance(1 / 30)
+    assert.ok(Math.abs(far()) < 0.02)
+  }
+  checkMean()
+})
+
+test('overlapping withdrawals and splashes at the wave limit conserve the actual grid volume', () => {
+  const pool = new WaterSurface({
+    center: [0, 0, 0],
+    size: [8, 14],
+    depth: 1,
+    resolution: 82,
+    speed: 2.6,
+    contains: (x, z) => x < 3.6 && z > -6.7,
+  })
+  for (let i = 0; i < 12; i++) assert.ok(pool.lift(0.01 * i, 0.02 * i, { radius: 0.44, target: [0.2, 2, 0] }))
+  for (let i = 0; i < 55; i++) {
+    if (i === 28) for (const drop of pool.volumes) drop.release()
+    pool.prime(0.1)
+    let sum = 0,
+      wet = 0
+    for (let j = 0; j < pool.cells.length; j += 4) {
+      if (pool.cells[j + 3] < 0.5) continue
+      sum += pool.cells[j]
+      wet++
+      assert.ok(Math.abs(pool.cells[j]) < 0.851)
+    }
+    assert.ok(Math.abs(pool.restLevel + sum / wet - pool.level) < 1e-6)
+  }
+  assert.equal(pool.volumes.length, 0)
+  assert.equal(pool.level, pool.restLevel)
+})
+
+test('the neck fills the air gap before contact and opens again past the pinch', () => {
+  const pool = new WaterSurface({ ...pond, depth: 2 })
+  const drop = pool.lift(0, 0, { radius: 0.48, cohesion: 0.8, submergence: 0.4 })!
+  const [rx, ry, rz] = drop.radii
+  const [bx, bz, shear] = drop.bend
+  // Follow the curved centre of a horizontal section of the lens.
+  const at = (d: number): V3 => {
+    drop.position[1] = drop.waterline + ry * d
+    const h = 0.2 - d
+    const e = Math.max(0, Math.abs(h) - 1)
+    const s = e ? Math.sign(h) * (1 + e / (1 + 4 * e)) : h
+    return [rx * (bx * (s * s - 0.2) - 0.2 * shear), drop.waterline + 0.2 * ry, rz * bz * (s * s - 0.2)]
+  }
+  const narrow = at(1.36)
+  assert.equal(drop.contains(narrow), false)
+  assert.ok(narrow[1] > pool.heightAt(narrow[0], narrow[2])!)
+  assert.equal(pool.volumeAt(narrow), drop)
+  assert.ok(pool.submerged(narrow))
+  assert.equal(pool.submerged(at(1.45)), false)
+  assert.equal(pool.submerged(at(1.36)), true)
+  assert.equal(pool.submerged([1.7, 0.1, 1]), false)
+})
+
+test('a broad falling cap splashes before it merges and conserves water throughout', () => {
+  const pool = new WaterSurface({ ...pond, depth: 2.4, resolution: 74 })
+  const large = pool.lift(0, 0, { radius: 1.04, target: [0.15, 2.65, 0.18] })!
+  const checkVolume = () => {
+    const raised = pool.volumes.reduce((v, drop) => v + drop.above(pool.level), 0)
+    assert.ok(Math.abs((pool.restLevel - pool.level) * pool.width * pool.length - raised) < 1e-6)
+  }
+  checkVolume()
+  pool.prime(2.5)
+  checkVolume()
+  large.release()
+  let splashed = false
+  for (let i = 0; i < 100; i++) {
+    pool.advance(1 / 60)
+    checkVolume()
+    if (pool.spray?.count && pool.volumes.length) {
+      splashed = true
+      assert.ok(pool.bubbleCount > 0)
+    }
+  }
+  assert.ok(splashed)
+  assert.equal(pool.volumes.length, 0)
+  assert.equal(pool.level, pool.restLevel)
+})
+
+const basin: WaterOptions = {
+  center: [0, 0, 0],
+  size: [8.4, 18],
+  depth: 2.45,
+  speed: 2.33,
+  damping: 1.04,
+  resolution: 110,
+}
+
+test('a fast return throws a broad crown, hollows the pool and ejects a second jet as it closes', () => {
+  function release(radius: number, gravity: number) {
+    const body = new WaterSurface(basin)
+    const drop = body.lift(0, 0, { radius, target: [0, 2.38, 0], submergence: 0.79 * radius })!
+    body.prime(3.6)
+    assert.equal(body.spray?.count, 0)
+    drop.release(gravity)
+    let crest = 0,
+      trough = 0,
+      rebound = 0,
+      spray = 0,
+      height = 0,
+      outgoing = 0,
+      secondary = 0
+    for (let frame = 0; frame < 180; frame++) {
+      body.advance(1 / 60)
+      const centre = body.heightAt(0, 0)!
+      const air = body.spray!
+      if (centre < -0.3) trough = Math.min(centre, trough)
+      if (!body.volumes.length) rebound = Math.max(centre, rebound)
+      crest = Math.max(crest, body.heightAt(1.6, 0)!)
+      spray = Math.max(spray, air.count)
+      for (let i = 0; i < air.count * 9; i += 9) {
+        const [x, y, z, vx, vy, vz] = air.data.subarray(i, i + 6)
+        height = Math.max(height, y)
+        if (body.volumes.length && x * vx + z * vz > 0) outgoing = Math.max(outgoing, Math.hypot(x, z))
+        if (!body.volumes.length && centre > 0.2 && vy > 1 && x * x + z * z < 1) secondary = Math.max(secondary, y)
+      }
+    }
+    assert.equal(body.level, body.restLevel)
+    assert.equal(body.spray?.count, 0)
+    assert.equal(body.spray?.sheetCount, 0)
+    return { crest, trough, rebound, spray, height, outgoing, secondary }
+  }
+  const big = release(1.56, 9.81)
+  const small = release(0.45, 9.81)
+  const gentle = release(1.56, 2)
+  assert.ok(big.crest > 0.5 && big.trough < -0.5 && big.rebound > 0.5)
+  assert.ok(big.height > 1.7 && big.outgoing > 2 && big.secondary > 1)
+  assert.ok(big.crest > small.crest * 2 && big.spray > small.spray * 2)
+  assert.ok(big.height > gentle.height * 1.5 && big.spray > gentle.spray * 2)
+})
+
+test('lifting and moving the anchor through the surface sheds water both ways and stops at rest', () => {
+  const body = new WaterSurface(basin)
+  const drop = body.lift(0, 0, { radius: 1.26, target: [0, 2.4, 0], submergence: 1 })!
+  body.prime(0.62)
+  const spray = body.spray!
+  assert.ok(spray.count > 0 && spray.sheetCount > 0)
+  assert.ok(drop.joint > 0 && drop.joint < drop.cohesion)
+  body.prime(3.38)
+  assert.equal(drop.joint, drop.cohesion)
+  assert.equal(spray.count, 0)
+  drop.hold([0.6, -0.52, 0.17])
+  body.prime(0.95)
+  assert.ok(spray.count > 0 && spray.sheetCount > 0)
+  body.prime(4)
+  assert.equal(spray.count, 0)
+  assert.equal(body.volumes[0], drop)
+  drop.hold([0.15, 2.65, 0.3])
+  body.prime(0.6)
+  assert.ok(spray.count > 0 && spray.sheetCount > 0)
+  body.clear()
+  assert.equal(spray.count, 0)
+  assert.equal(spray.sheetCount, 0)
+})
+
+test('wet floor height gates overflow, spray lands outside the basin and the floor clears independently', () => {
+  const field = new WaterField(level, { data: [], width: 0, height: 0 })
+  const floor = field.wetFloor({
+    bounds: [-7.5, -12, 7.5, 12],
+    cells: [150, 240],
+    level: 0.16,
+    evaporation: 0,
+    elevation: (x, z) => (x < -4.2 ? 0.02 : x > 4.2 && z > 0 ? 0.48 : null),
+  })
+  assert.equal(floor.elevationAt(-4.25, 0), 0.18)
+  assert.equal(floor.elevationAt(0, 0), undefined)
+  assert.equal(floor.elevationAt(-20, 0), undefined)
+  assert.throws(() => field.add({ ...basin, ocean: true, spillTo: floor }), /finite basin/)
+  const body = field.add({ ...basin, spillTo: floor })
+  body.prime(0.25)
+  assert.equal(floor.litres, 0)
+  assert.equal(body.rim!.active, false)
+  const drop = body.lift(-0.46, 0.33, { radius: 1.56, target: [-0.46, 2.38, 0.33], submergence: 1.23 })!
+  body.prime(3.6)
+  floor.clear()
+  drop.release()
+  let over = false,
+    landed = false
+  for (let i = 0; i < 180; i++) {
+    body.advance(1 / 60)
+    if (body.rim!.active) over = true
+    const spray = body.spray!
+    for (let k = 0; k < spray.count * 9; k += 9)
+      if (spray.data[k] < -4.6 && floor.depthAt(spray.data[k], spray.data[k + 2])! > 0) landed = true
+  }
+  assert.ok(over && landed && floor.litres > 1)
+  assert.equal(floor.depthAt(5, -1), undefined)
+  const left = floor.litres
+  body.clear()
+  assert.equal(body.rim!.active, false)
+  assert.equal(floor.litres, left)
+  field.clear()
+  assert.equal(floor.litres, 0)
+})
+
+test('a contact across the lip ejects water from both the pool and the floor before the wave overtops it', () => {
+  const floor = new WetFloor({
+    bounds: [-8, -10, 8, 10],
+    level: 0.16,
+    cells: [160, 200],
+    elevation: x => (x < -4.2 ? 0 : null),
+  })
+  const body = new WaterSurface({ ...basin, spillTo: floor })
+  const drop = body.lift(-3.55, 0, { radius: 0.72, submergence: 0.6, target: [-4.32, 2.52, 0] })!
+  body.prime(3.84)
+  floor.clear()
+  drop.release()
+  body.prime(0.65)
+  const spray = body.spray!
+  let dry = 0,
+    wet = 0
+  for (let k = 0; k < spray.sheetCount * 9; k += 9) {
+    if (spray.sheets[k] < body.minX) {
+      dry++
+      assert.ok(spray.sheets[k + 1] >= 0.1599)
+    } else wet++
+  }
+  assert.ok(dry && wet && floor.litres > 0)
+  assert.equal(body.rim!.active, false)
+})
+
+test('a shifted basin keeps every perimeter vertex on the lip, even with non-integral cell spacing', () => {
+  const floor = new WetFloor({ bounds: [-20, -20, 20, 20], level: 0.16 })
+  const pool = new WaterSurface({
+    ...basin,
+    center: [0.33, 0, 1.3],
+    size: [8.81, 10.4],
+    resolution: 140,
+    spillTo: floor,
+  })
+  assert.equal(pool.rim!.points.length, 2 * (pool.columns + pool.rows))
+  assert.equal(pool.contains(pool.minX + pool.width + 0.00001, 0), false)
+})
+
+test('splitting a frame does not change the cap, spray paths or transferred water', () => {
+  const run = (dt: number) => {
+    const body = new WaterSurface(basin)
+    const drop = body.lift(0, 0, { radius: 1.32, target: [0, 2.3, 0] })!
+    for (let i = 0; i < Math.round(3 / dt); i++) body.advance(dt)
+    drop.release()
+    for (let i = 0; i < Math.round(0.75 / dt); i++) body.advance(dt)
+    const air = body.spray!
+    assert.ok(air.count > 0 && air.sheetCount > 0)
+    return [body.cells, air.data.subarray(0, air.count * 9), air.sheets.subarray(0, air.sheetCount * 9)]
+  }
+  assert.deepEqual(run(1 / 12), run(1 / 60))
+})
+
+test('weightless bodies can coast, be caught, and drop again across fixed time steps', () => {
+  const pool = new WaterSurface(pond)
+  const water = pool.lift(0, 0, { radius: 0.31, velocity: [0.15, 1, 0] })!
+  water.release(0)
+  pool.prime(2)
+  assert.ok(Math.abs(water.position[1] - 2) < 1e-6)
+  assert.ok(Math.abs(water.position[0] - 0.3) < 1e-6)
+  water.hold([0.6, 1.3, 0])
+  pool.prime(4)
+  assert.ok(Math.abs(water.position[1] - 1.3) < 0.016)
+  const [a, b, c] = water.radii,
+    [x, y, z] = water.position
+  const [bx, bz, shear, taper] = water.bend
+  for (const h of [-0.8, -0.4, 0.15, 0.57, 0.75]) {
+    const factor = 1 + taper * h,
+      k = h * h - 0.2
+    for (const t of [0.999, 1.001]) {
+      const u = Math.sqrt(1 - h * h) * t * 0.8,
+        v = Math.sqrt(1 - h * h) * t * 0.6
+      const point: V3 = [
+        x + a * (u * factor + bx * k + shear * (v * v - 0.2)),
+        y + b * h,
+        z + c * (v / factor + bz * k),
+      ]
+      assert.equal(water.contains(point), t < 1)
+    }
+  }
+  water.release()
+  pool.prime(1.5)
+  assert.equal(pool.volumes.length, 0)
+})
+
+test('water optics and volume limits reject invalid setups and dry launch sites', () => {
+  for (const o of [{ refraction: NaN }, { caustics: -1 }, { bubbles: Infinity }, { causticReach: -1 }])
+    assert.throws(() => new WaterSurface({ ...pond, ...o }), RangeError)
+  const pool = new WaterSurface({ ...pond, contains: x => x < 0 })
+  assert.throws(() => pool.aerate([0, 0, 0], -1), RangeError)
+  assert.throws(() => pool.lift(-1, 0, { radius: 0 }), RangeError)
+  assert.throws(() => pool.lift(-1, 0, { radius: 0.2, gravity: -1 }), RangeError)
+  assert.throws(() => pool.lift(-1, 0, { radius: 0.2, cohesion: Infinity }), RangeError)
+  assert.throws(() => pool.lift(-1, 0, { radius: 0.2, submergence: -1 }), RangeError)
+  assert.equal(pool.lift(1, 0, { radius: 0.2 }), undefined)
+  assert.equal(pool.lift(-1, 0, { radius: 1 }), undefined)
+  const sea = new WaterSurface({ ...pond, ocean: true })
+  assert.throws(() => sea.lift(0, 0, { radius: 0.3 }), /basin/)
+  assert.equal(pool.level, 0)
+})
 
 test('impulses conserve the mean level, spread at fixed steps and dissipate', () => {
   const a = new WaterSurface(pond),

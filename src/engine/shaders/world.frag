@@ -8,12 +8,18 @@ in vec2 vUV,vLM;
 flat in vec4 vPigment,vSurface;
 flat in float vRelief;
 uniform vec3 cameraPosition,uSun,uEnergy,uGrid,uGridSize,uTorch,uAim;
-uniform float uCell,uGI,uTime,uClip,uShadowTexel,uFlash,uShadows,uRain,uSoftness;
+uniform float uCell,uGI,uTime,uClip,uShadowTexel,uFlash,uShadows,uRain,uSoftness,uWind;
 uniform int uLightCount;
 uniform float uLamps;
+#ifdef CLOTH
+uniform vec4 uFabric,uTrim;
+#endif
 uniform sampler2DArray tAlbedo,tRelief;
 uniform sampler2D tWeather,tMirror,tPool,tContact;
 uniform vec4 uClimate;
+uniform int uBasinCount;
+uniform vec4 uBasin[8],uWaterLight[8],uWaterRange[8],uWaterMotion[8];
+uniform vec4 uWaterFronts[12];
 uniform float uDrift;
 uniform vec4 uWetRect,uWetGrid;
 float waterFilm(vec3 p){
@@ -44,14 +50,10 @@ uniform vec2 uPlanes;
 uniform vec4 uPoints[8];
 uniform vec3 uColors[8];
 #ifndef REFLECT_PASS
-uniform highp samplerCube tRoom0,tRoom1,tRoom2;
 uniform int uImpacts;
 uniform vec4 uFronts[6];
 uniform float uHeights[6];
 uniform mat4 uCamera;
-uniform int uRoomCount;
-uniform float uRoomMips;
-uniform vec3 uRoomLo[3],uRoomHi[3],uRoomCenter[3];
 #endif
 layout(location=0) out vec4 fragColor;
 #ifdef INSPECT
@@ -217,26 +219,6 @@ vec2 disturbance(vec3 p){
   }
   return slope;
 }
-// Parallax-correct a room capture by intersecting the reflected ray with
-// the proxy walls. At a boundary fade towards diffuse-only lighting.
-vec3 localReflection(vec3 origin,vec3 ray,float rough){
-  for(int i=0;i<3;i++){
-    if(i>=uRoomCount)break;
-    vec3 a=uRoomLo[i],b=uRoomHi[i],inside=min(origin-a,b-origin);
-    float edge=min(inside.x,min(inside.y,inside.z));
-    if(edge<0.)continue;
-    vec3 walls=mix(a,b,step(vec3(0.),ray));
-    vec3 t=abs(walls-origin)/max(abs(ray),vec3(.0001));
-    vec3 r=origin+ray*min(t.x,min(t.y,t.z))-uRoomCenter[i];
-    float mip=clamp(rough*(1.55-.55*rough)*uRoomMips-.5,0.,uRoomMips);
-    vec3 sampleLight;
-    if(i==0)sampleLight=textureLod(tRoom0,r,mip).rgb;
-    else if(i==1)sampleLight=textureLod(tRoom1,r,mip).rgb;
-    else sampleLight=textureLod(tRoom2,r,mip).rgb;
-    return unpackLight(sampleLight)*smoothstep(0.,.39,edge);
-  }
-  return vec3(0.);
-}
 #endif
 vec3 reflected(bool lower,vec2 ripple){
   vec4 q=(lower?uPool:uMirror)*vec4(vP,1.);
@@ -257,6 +239,83 @@ vec3 leafResponse(float facing,vec3 view) {
   float through=(.34+.23*towardSun*towardSun)*max(0.,-facing);
   return vec3(.78,.89,.83)*(front+through+.055);
 }
+float waterSunlight(vec3 source,float h){
+  if(uShadows<=0.)return 1.;
+  vec3 s=(uLightMatrix*vec4(source,1.)).xyz;
+  float lit=1.;
+  if(all(lessThan(abs(s-.5),vec3(.5)))){
+    vec2 spread=(.023+.026*abs(h))/uShadowExtent.xy;
+    vec3 a=vec3(spread*vec2(.89,.39),0.), b=vec3(spread*vec2(.39,-.89),0.);
+    lit=.28*textureGrad(tShadow,s,vec2(0.),vec2(0.))+
+        .18*(textureGrad(tShadow,s+a,vec2(0.),vec2(0.))+textureGrad(tShadow,s-a,vec2(0.),vec2(0.))+
+             textureGrad(tShadow,s+b,vec2(0.),vec2(0.))+textureGrad(tShadow,s-b,vec2(0.),vec2(0.)));
+  }
+  if(uDynamic>0.){
+    s=(uDynamicMatrix*vec4(source+uSun*uDynamic,1.)).xyz;
+    if(all(lessThan(abs(s-.5),vec3(.5))))lit=min(lit,textureGrad(tDynamic,s,vec2(0.),vec2(0.)));
+  }
+  return mix(1.,lit,uShadows);
+}
+// Focus the existing illumination on real receivers. The tiles, walls
+// and props carry a single field through every view of the interface.
+void waterIllumination(vec3 n,vec3 gi,out float focused,out vec3 refractedLight,out vec3 bounce){
+  focused=0.;
+  refractedLight=vec3(0.);
+  bounce=vec3(0.);
+  if(uBasinCount==0)return;
+  float pixel=length(fwidth(vP));
+  int end=0;
+  for(int i=0;i<uBasinCount;i++){
+    vec4 pool=uBasin[i], light=uWaterLight[i], range=uWaterRange[i];
+    int start=end;
+    end=int(range.w);
+    float h=light.x-vP.y;
+    vec2 delta=vP.xz-pool.xy-.5*pool.zw;
+    vec2 edge=abs(delta)-.5*pool.zw;
+    float border=max(edge.x,edge.y);
+    bool below=h>.012 && range.x>.03 && h<range.x+.19 && border<.018;
+    bool above=h<-.02 && h>-light.y && n.y<.72 && border<.6-.49*h;
+    if(!below&&!above)continue;
+    vec2 origin=vP.xz+waterSlope(uSun)*(below?h:-h*.41);
+    vec4 wave=uWaterMotion[i];
+    float wavePhase=dot(origin,wave.xy)+wave.w;
+    vec2 slope=wave.xy*wave.z*cos(wavePhase);
+    for(int k=start;k<end;k++){
+      vec4 front=uWaterFronts[k];
+      vec2 diff=origin-front.xy;
+      float r=length(diff), d=r-front.z;
+      if(abs(d)<.48)
+        slope+=diff/max(.06,r)*(.14*front.w*sin(d*17.)*(1.-smoothstep(.0,.48,abs(d))));
+    }
+    vec2 q=origin+min(2.2,abs(h))*slope;
+    float motion=clamp(.24*abs(uWind)+.84*smoothstep(.0,.041,range.z)+length(slope)*2.,.0,1.);
+    float scale=below?clamp(sqrt(1.75/max(.03,range.x)),.78,1.53):.64;
+    float net=focusLines(q*scale,light.w,pixel*scale)*motion;
+    // Sample aperture visibility where light meets the water, so a
+    // nearby window or a passing shadow changes the illuminated region.
+    vec2 src=clamp(origin,pool.xy,pool.xy+pool.zw);
+    vec3 source=vec3(src.x,light.x+wave.z*sin(wavePhase)+.018,src.y);
+    float aperture=1.-smoothstep(.0,.39+abs(h)*.22,length(src-origin));
+    float sun=aperture*waterSunlight(source,h)*max(.0,uSun.y);
+    if(below){
+      float fade=smoothstep(.012,.26,h)*(1.-smoothstep(range.x+.02,range.x+.19,h));
+      fade*=exp(-.51*h/range.y)*(1.-smoothstep(.0,.018,border));
+      vec3 incoming=normalize(vec3(waterSlope(uSun),1.).xzy);
+      float incidence=max(0.,dot(n,incoming));
+      float beam=sun*dot(uEnergy,vec3(.2126,.7152,.0722));
+      float gain=.91+1.43*beam/(1.+beam);
+      focused+=light.z*net*fade*gain*(.53+.47*incidence);
+      vec3 transmission=exp(-vec3(2.4,1.05,.82)*h/(range.y*incoming.y));
+      refractedLight+=uEnergy*sun*transmission*(incidence*light.z*fade*.51*max(net,0.));
+    }else{
+      vec3 incoming=normalize(vec3(-.57*delta.x,h,-.57*delta.y));
+      float reach=1.-smoothstep(.0,.6-.49*h,border);
+      float gain=smoothstep(.02,.31,-h)*(1.-smoothstep(light.y*.5,light.y,-h));
+      vec3 sourceLight=.94*gi+.17*uEnergy*sun;
+      bounce+=max(0.,net)*light.z*sourceLight*reach*gain*max(.0,dot(n,incoming));
+    }
+  }
+}
 void main() {
   #ifdef REFLECT_PASS
   if(vP.y<uClip-.025||(vSurface.b>0.&&vP.y<uClip+.025))discard;
@@ -272,6 +331,19 @@ void main() {
     if(texel.a<.42)discard;
   #endif
   vec3 rgb=texel.rgb*vPigment.rgb;
+  #ifdef CLOTH
+    vec2 edgeUV=min(vUV,1.-vUV);
+    float seam=1.-smoothstep(.007,.013,min(edgeUV.x,edgeUV.y));
+    float hem=(1.-smoothstep(.006,.009,abs(edgeUV.y-.048)))+
+              (1.-smoothstep(.001,.0035,abs(edgeUV.y-.064)));
+    float trim=uTrim.w*clamp(seam+hem,0.,1.);
+    vec2 weave=vUV*vec2(178.,284.);
+    vec2 visibleThread=1.-smoothstep(vec2(.15),vec2(.55),fwidth(weave));
+    float thread=dot(visibleThread,sin(6.283185*weave));
+    float rib=pow(.5+.5*cos(vUV.x*39.*6.283185),7.)*visibleThread.x;
+    rgb=mix(vPigment.rgb,uTrim.rgb,trim)*(1.+thread*.033+rib*.19);
+    float fabricAlpha=mix(uFabric.a,1.,.68*trim+.25*max(rib,1.-sat(dot(view,n))));
+  #endif
   float rough=vSurface.r,metal=vSurface.g;
   vec3 gi=incident(vP,n)*uGI;
   float rain=uClimate.y;
@@ -290,12 +362,25 @@ void main() {
     if(all(lessThan(abs(uvz-.5),vec3(.5))))direct=min(direct,texture(tDynamic,uvz));
   }
   float visible=mix(1.,direct,uShadows);
+  float focused;
+  vec3 refractedLight,bounce;
+  waterIllumination(n,gi,focused,refractedLight,bounce);
+  gi+=bounce;
+  #ifdef CLOTH
+    // Broad backlighting and a grazing fibre sheen on both faces.
+    gi+=uEnergy*visible*.21*max(.0,-lightFacing);
+    gi+=vec3(.49,.53,.58)*pow(1.-sat(dot(view,n)),2.);
+  #endif
   #ifdef REFLECT_PASS
   vec3 facing=leaf?leafResponse(lightFacing,view):vec3(max(0.,lightFacing));
-  vec3 col=sq(rgb)*(gi+uEnergy*facing*visible)*(1.-.26*filmWater);
+  vec3 col=sq(rgb)*((gi+uEnergy*facing*visible)*max(.0,1.+focused)+refractedLight)*(1.-.26*filmWater);
   if(fx==6.)col+=sq(rgb)*4.;
   if(fx==14.)col+=sq(rgb)*uLamps;
+  #ifdef CLOTH
+  fragColor=vec4(packLight(col),fabricAlpha);
+  #else
   fragColor=vec4(packLight(col),1.);
+  #endif
   #elif defined(PANE)
   // Two thin air/glass interfaces. The reflected field is parallax
   // corrected in the same room as the observer. Vary opacity along the
@@ -373,7 +458,7 @@ void main() {
   vec2 slopes=(relief.xy*2.-1.)*bump;
   n=microNormal(geometric,slopes);
   if(uDirectional && uDirectionGain>0. && vLM.x>0. && vRelief>=0.)
-    gi=directionalRadiance(vLM,geometric,n)*uGI;
+    gi=directionalRadiance(vLM,geometric,n)*uGI+bounce;
   float height=mix(.5,relief.b,step(0.,vRelief));
   float chip=smoothstep(.56,.81,grit.y*.72+weather.r*.35+grit.z*.24);
   if(masonry){
@@ -460,6 +545,8 @@ void main() {
                     :brdf(n,view,uSun,diffuse,f0,rough)*smoothstep(-.16,.025,lightFacing);
   vec3 sunlight=response*uEnergy*visible;
   color+=sunlight;
+  color*=max(.0,1.+focused);
+  color+=refractedLight*diffuse*ao*accessibility;
   vec3 reflectedPart=vec3(0.);
   if(fx==6.)color+=albedo*2.5;
   if(fx==14.)color+=albedo*uLamps;
@@ -494,7 +581,7 @@ void main() {
     float d2=dot(d,d),r=uPoints[i].w;
     if(d2<r*r){
       float a=1.-d2/(r*r);
-      color+=brdf(n,view,d*inversesqrt(max(d2,1.e-7)),diffuse,f0,rough)*uColors[i]*(a*a/(.3+d2));
+      color+=brdf(n,view,d*inversesqrt(max(d2,1.e-7)),diffuse,f0,rough)*uColors[i]*(a*a/(.3+d2))*max(.0,1.+focused);
     }
   }
   vec2 gaps=abs(uPlanes-vP.y);
@@ -525,6 +612,9 @@ void main() {
   // History based on camera motion cannot track independently moving
   // models. Keep their coverage in the existing scene alpha channel.
   float stable=vLM.x==0.&&vLM.y>.5?0.:1.;
+  #ifdef CLOTH
+    if(uFabric.a<1.)stable=fabricAlpha;
+  #endif
   fragColor=vec4(packLight(color),stable);
   #endif
 }

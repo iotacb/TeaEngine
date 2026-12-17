@@ -84,6 +84,8 @@ The horizontal bounds give minimum X, minimum Z, maximum X and maximum Z. Supply
 
 The renderer advances the active floor at 24 fixed steps per second. Use `r.water.wetFloor()` to remove it. Only one sheet of up to 256 × 256 cells is active. It shades horizontal wettable materials near the specified terrain. Use separate [water surfaces](water.md) for bodies of deep water and waves.
 
+Pass this floor as `spillTo` when you create a [pool](water.md#lift-water-and-swim-through-it) to catch airborne spray and wash from the rim. `floor.elevationAt(x,z)` returns the ground height in world metres before standing water, or `undefined` at a sealed cell or outside the bounds.
+
 ## Local steam
 
 ```ts

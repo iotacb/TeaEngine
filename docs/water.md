@@ -2,7 +2,7 @@
 
 Start with a walkable puddle in Sun Court. Then use the recipe that fits your level. The renderer runs the water simulation. Your game decides how to move swimmers, boats and floating props.
 
-## Try the six scenes
+## Try the seven scenes
 
 In the [TeaEngine checkout](https://github.com/iotacb/TeaEngine), run `npm ci` and `npm run dev`. Open the following paths at the address Vite prints. Tidewater includes the terrain and lighting. You can try it without a bake.
 
@@ -14,6 +14,7 @@ In the [TeaEngine checkout](https://github.com/iotacb/TeaEngine), run `npm ci` a
 | [Sea](#make-a-boat-displace-water) · `/water.html#sea` | Turn in calmer water to see the stern trail. | Smaller `swell`, separate bow and stern contacts |
 | [Shore](#break-waves-on-a-beach) · `/water.html#shore` | Wait for a wave to retreat and leave foam on the sand. | An ocean with a shared `seabed` profile |
 | [Waterfall](#route-a-waterfall-over-rocks) · `/water.html#waterfall` | Switch **Flow** off, let the stream drain, then restart it. | A 3D stream feeding a lake, with `waterTerrain` for rock collisions |
+| [Drift](#lift-water-and-swim-through-it) · `/water.html#drift` | Enter a suspended drop, release it and dive through the bubbles. | Deformable volumes, underwater views, reflected caustics and [cloth](cloth.md) |
 
 For a reflective floor that only needs footstep rings, use a wet material in the level. Set `wet` between 0 and 1, match the horizontal patch to a mirror height and choose `FX.water` for a continuous film or `FX.floor` for patchy wetness. Use a simulated surface when you need moving geometry, height queries, wakes or foam.
 
@@ -77,7 +78,57 @@ pool.disturb(1, 2, 1.5, 0.4, 0.3)
 
 `depth` controls the vertical range of foot contacts and limits local displacement. The visible bottom comes from your mesh. Increase `clarity` to see farther through the water. For a lake, add a `contains(x, z)` function that returns `false` on banks, islands and solid obstacles. The engine samples it once during creation. Make each barrier wide enough to occupy grid cells.
 
-For floating props, use `pool.heightAt(x, z)` for world Y and handle `undefined` on dry ground. Sample multiple points under a large object for tilt. The basin holds a fixed mean level. Your game supplies buoyancy, swimming rules and collision. The renderer supports views from above the water.
+For floating props, use `pool.heightAt(x, z)` for world Y and handle `undefined` on dry ground. Sample multiple points under a large object for tilt. Your game supplies buoyancy, swimming rules and collision.
+
+## Lift water and swim through it
+
+Open `/water.html#drift` or press **7**. **G** lifts or releases the water. Click the suspended body to push it or drag it down and hold it just above the pool to watch the neck form. **V** takes you inside it and back to the deck. **F** dives or surfaces. Click underwater to release air. **C** moves to the curtains, where you can walk through, drag a fold or throw a ball with **E**. **N** changes the lighting. **R** resets the scene and **H** hides the controls. On touchscreens use the labeled buttons, the left thumb to move and the right to look or grab. With reduced motion enabled the pool starts level.
+
+Here is a separate 8 × 12 m basin for a room with a two-metre-deep pool, a mirror at Y = 0 and a ceiling six metres high. Choose the water tint in linear RGB. Match the basin depth to the actual floor. A room reflection volume covering the pool and ceiling helps fill in rays that leave the screen.
+
+```ts
+const deck = r.water.wetFloor({
+  bounds: [-6, -8, 6, 8], level: 0.16, cells: [120, 160],
+  elevation: (x, z) => Math.abs(x) < 4 && Math.abs(z) < 6 ? null : 0,
+  drain: (x, z) => Math.abs(x) > 4.3 && Math.abs(x) < 4.5 ? 2 : 0,
+})
+const basin = r.water.add({
+  center: [0, 0, 0], size: [8, 12], depth: 2, resolution: 144,
+  color: [0.009, 0.12, 0.19], clarity: 8, swell: 0.035,
+  refraction: 1, caustics: 1, causticReach: 9, bubbles: 1.3, spillTo: deck,
+})
+basin.aerate([1, -1.7, 2], 64, 0.25)
+const drop = basin.lift(0, 0, { radius: 1.1, submergence: 0.88, cohesion: 0.36, target: [0, 2, 0] })
+function moveAnchor(x: number) {
+  drop?.hold([x, 2, 0])
+}
+function restoreGravity() {
+  drop?.release()
+}
+function checkEye() {
+  return r.water.mediumAt(r.camera.position.toArray()) === basin
+}
+```
+
+Call `moveAnchor` from your input or animation update. Use `drop?.impulse([0.6, 0.2, 0])` to kick the body and `restoreGravity()` to let it fall. Use `release(0)` to coast instead. Inspect `basin.volumes` before reusing a handle after a return or reset.
+
+`submergence` starts the centre below the local surface in metres. Start about 0.8 radii down for a smooth lift. `cohesion` controls how far the pool reaches towards a slowly moving drop. It defaults to 0.36 radii. Raise it for a longer neck or set it to 0 for a sharp intersection. At speed the connection narrows and sheds spray.
+
+Try lifting the same radius to different heights. A faster return throws out a thin crown on contact. The remaining water drives a trough into the pool and pushes a wider wave ahead of it. A fast rebound sends a second jet up from the centre. Drops fall back under gravity, leaving smaller ripples and foam. Moving a held body through the water also produces spray.
+
+`spillTo` is optional. Give it the [wet floor](finishes.md#water-films) covering the surrounding deck. Match the top of the coping with the first floor cells outside the rectangular basin and seal the pool interior with `null`. Waves that clear the lip wash over the tiles. Airborne drops can land farther out. The shallow film drains and evaporates independently. It represents the wet surface left by splashes. The basin keeps its bulk volume and does not drain into the room. Use `basin.clear()` to reset the wave grid, `deck.clear()` to dry the floor, or `r.water.clear()` for both.
+
+The wave grid supplies water near the lift and takes it back at the landing site. The resulting trough and crest travel out at the configured wave speed. Sample `basin.heightAt(x,z)` to float a prop on these waves. `basin.level` is the basin-wide mean used for volume accounting. It falls below `basin.restLevel` by the volume of the emerged cap divided by the wet area. A neck can fold back over itself, so use `basin.submerged(point)` for a point inside the connection.
+
+Use `checkEye()` for game logic such as muffling sound. The renderer automatically changes absorption and the view through the underside as the camera crosses a wave or enters a free volume. Keep the camera above the physical bed. The surface can refract geometry visible to the camera. It uses nearby room captures and the sky when it needs another view. Objects hidden behind other geometry can still disappear at the screen boundary.
+
+Increase `clarity` for a clear pool, reduce it for muddy water. Start with `caustics: 1` and check both the sunlit tiles and the shadows. In rectangular basins, light falls on the floor, walls and submerged props before the surface refracts the view. Swell and splash rings bend the pattern. It picks up the colour of the material and the available light, so it fades as the room darkens. Set `caustics: 0` to turn it off.
+
+Set `causticReach` above the highest receiving surface to allow the light to fade near the limit. The upward projection uses a soft rectangular footprint, so leave it off for irregular ponds close to another room. The renderer reserves up to four of its eight basin slots for these projections. Oceans, pools with a `contains` mask and pools beyond the slot limit use the light and depth of the visible underwater scene.
+
+Impacts and active waterfalls inject bubbles automatically. For a vent, call `aerate` periodically using simulation time. It returns the number accepted.
+
+The [Drift game loop](https://github.com/iotacb/TeaEngine/blob/main/examples/water/drift.ts) keeps swimmers, lane floats, controls and ball motion in the example. The liquid and fabric systems can be used independently.
 
 ## Make a boat displace water
 

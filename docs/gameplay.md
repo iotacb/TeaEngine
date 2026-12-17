@@ -109,7 +109,8 @@ Browser
 | Local lights | Static lamp shadows and diffuse bounces in charts and probes | Eight unshadowed point slots, a camera light, and visible emissive materials |
 | Actors | Local mesh templates and surrounding probe field | Transforms, bounds, visibility, picking, direct shadows and reflections |
 | Wet materials | Eligible floor geometry, reflection heights and room volumes | View-dependent reflections, rain wetness and disturbances |
-| Simulated water | Basin bed, rock geometry, walls, colliders and optional mirror heights | Surface displacement, sampled heights, wakes, foam, rainfall and 3D waterfall flow |
+| Simulated water | Basin bed, rock geometry, walls, colliders and optional mirror heights | Displacement, wakes, foam, bubbles, immersion, suspended water and 3D waterfall flow |
+| Cloth | Rails and solid supports | Pins, folds, forces, moving contacts and grabbing |
 | Weather | Shelter coverage and optional overcast lighting state | Forecast blending, droplets, wind, wetting and drying, lightning and delayed thunder events |
 | Movement | Static collider list | Walker integration and game-owned rules. Navigation computes paths from the collider map. |
 
@@ -245,9 +246,9 @@ This starts at 16:30 with a full day every five simulation minutes. Later, on a 
 
 ### Water, air and visibility
 
-The [water guide](water.md) walks through a working Sun Court puddle, then covers pools, boat contacts, surf and waterfalls. The **Interactive water** section of the engine reference lists the options and limits.
+The [water guide](water.md) walks through a working Sun Court puddle, pools, boat contacts, surf, waterfalls and suspended water. The **Interactive water** section of the engine reference lists the options and limits. For [cloth](cloth.md), register the player and any moving contacts once. Update their poses in `app.before`. The renderer handles both simulations in the draw loop.
 
-For moving water, build the bottom and sides, leave the waterline open and create a surface with `r.water.add({ center: [0, 0, 0], size: [10, 12], depth: 0.4 })` after loading. Match the mirror to the waterline. Use `contains` to shape a puddle or exclude a pillar. The renderer steps the grid and applies exposed rain. Keep player movement, collision and swimming rules in the game. For a beach, use an ocean with a `seabed(x,z)` function that matches the sand mesh and walking colliders. The source checkout's Tidewater example at `/water.html` demonstrates all six cases.
+For moving water, build the bottom and sides, leave the waterline open and create a surface with `r.water.add({ center: [0, 0, 0], size: [10, 12], depth: 0.4 })` after loading. Match the mirror to the waterline. Use `contains` to shape a puddle or exclude a pillar. The renderer steps the grid and applies exposed rain. Keep player movement, collision and swimming rules in the game. For a beach, use an ocean with a `seabed(x,z)` function that matches the sand mesh and walking colliders. Try the seven Tidewater scenes at `/water.html`. In Drift, enter the suspended water with **V**, then dive with **F** and check the view through both surfaces.
 
 For a boat, sample `heightAt(x,z)` at several hull points for pitch and roll. Call `push(point,velocity,normal,radius,dt)` on each side of the bow to raise a wave where the hull meets the water. Use a submerged world point, its horizontal velocity in metres per second and an outward XZ normal. Call `wake(x,z,vx,vz,width,dt)` at the stern for propeller wash.
 

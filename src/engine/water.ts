@@ -56,9 +56,16 @@ export class WaterField {
   remove(surface: WaterSurface) {
     return this.bodies.delete(surface)
   }
-  private contact([x, y, z]: V3) {
+  /** First water body containing this world-space point, including free volumes. */
+  mediumAt(point: V3) {
+    for (const body of this.bodies) if (body.submerged(point)) return body
+  }
+  private contact(point: V3) {
+    const [x, y, z] = point
     for (const body of this.bodies) {
-      if (y < body.level - body.depth - 0.02 || y > body.level + body.swell + Math.min(body.depth, 0.65) + 0.05)
+      const volume = body.volumeAt(point)
+      if (volume) return volume
+      if (y < body.restLevel - body.depth - 0.02 || y > body.restLevel + body.swell + body.displacementLimit + 0.05)
         continue
       const height = body.heightAt(x, z)
       if (height !== undefined && y <= Math.max(body.level, height) + 0.05) return body
@@ -77,7 +84,7 @@ export class WaterField {
     return this.impacts.length
   }
 
-  /** Wetness in the range [0,1] at a point on a horizontal reflecting patch. */
+  /** Wetness in the range [0,1] on a wet material or in simulated water. */
   wetness(point: V3) {
     return this.contact(point) ? 1 : this.materialWetness(point)
   }
@@ -104,7 +111,14 @@ export class WaterField {
   disturb(point: V3, strength = 1) {
     const surface = this.contact(point)
     if (surface) {
-      if (strength > 0) surface.disturb(point[0], point[2], strength, 0.29, 0.11 * strength)
+      if (strength > 0 && Number.isFinite(strength)) {
+        if (surface instanceof WaterSurface) surface.disturb(point[0], point[2], strength, 0.29, 0.11 * strength)
+        else {
+          const [x, y, z] = surface.position
+          const s = (Math.min(3, strength) * 0.52) / surface.radius
+          surface.impulse([(x - point[0]) * s, (y - point[1] + surface.radius * 0.29) * s, (z - point[2]) * s])
+        }
+      }
       return 1
     }
     const wet = this.materialWetness(point)

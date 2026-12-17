@@ -30,6 +30,9 @@ in vec3 aLife,aCenter,aMotion;
 #endif
 uniform vec3 cameraPosition;
 out float vSeed;
+#ifdef CONTACT
+out vec3 vDisc;
+#endif
 #else
 in vec3 position;
 in vec3 normal;
@@ -38,6 +41,11 @@ in vec3 aVelocity;
 out vec3 vNormal,vVelocity;
 #endif
 #else
+#ifdef OVERFLOW
+in vec3 position,aOut;
+#elif !defined(OCEAN)
+in float aCover;
+#endif
 float neighbour(ivec2 p,ivec2 size,float h){
   vec4 q=texelFetch(tGrid,clamp(p,ivec2(0),size-1),0);
   return mix(h,q.r,step(.5,q.a));
@@ -80,6 +88,13 @@ void main(){
     side=dot(side,side)>.0001?normalize(side):right;
     float width=jet?-aLife.y*(.58+.42*vSeed):aLife.y;
     float lengthScale=jet?min(.016,1.35*width/max(.01,length(aMotion))):.005;
+#ifdef CONTACT
+    vDisc=side*position.x+cross(side,view)*position.y;
+    if(vSeed>=1.){
+      width=jet?-aLife.y*(1.12+min(.29,1.-aLife.x)*3.2):aLife.y;
+      lengthScale=min(jet?.012:.003,1.32*width/max(.01,length(aMotion)));
+    }
+#endif
     vec3 axis=aMotion*lengthScale+cross(side,view)*width;
     vP=aCenter+axis*position.y+side*width*position.x;
   }
@@ -97,8 +112,12 @@ void main(){
 #else
   const int border=0;
 #endif
+#ifdef OVERFLOW
+  ivec2 p=ivec2(position.xz);
+#else
   int stride=size.x+2*border;
   ivec2 p=ivec2(gl_VertexID%stride,gl_VertexID/stride)-border;
+#endif
   vec2 xz=uWaterOrigin.xz+vec2(p)*uSpacing;
   vec4 c=vec4(0.,0.,0.,1.);
   vSlope=vec2(0.);
@@ -114,6 +133,9 @@ void main(){
   xz+=d*d*d*uNearFar.y*2.;
 #endif
   vFilm=c.ba;
+#if !defined(OCEAN) && !defined(OVERFLOW)
+  vFilm.y-=aCover;
+#endif
   float h=c.r;
   float swell=0.;
   vec2 gradient=vec2(0.);
@@ -164,6 +186,19 @@ void main(){
 #endif
   vSlope+=gradient;
   h+=swell;
+#ifdef OVERFLOW
+  // Follow the surge across the lip, then turn down under gravity.
+  // A dry edge collapses to zero width without leaving a vertical cut.
+  float lip=max(uWaterOrigin.y,position.y);
+  float head=max(0.,uWaterOrigin.y+h-lip);
+  float u=aOut.y;
+  float curl=1.7+.13*sin(dot(xz,vec2(5.3,4.7))-uWaterTime*3.1)
+                 +.06*sin(dot(xz,vec2(12.1,14.7))+uWaterTime*4.3);
+  xz+=aOut.xz*(head*curl*u);
+  h-=(head+(.04+lip-position.y)*smoothstep(0.,.08,head))*u*u;
+  vSlope=mix(vSlope,-aOut.xz*(2.24*u/curl),smoothstep(0.,.45,u));
+  vFilm.x=mix(vFilm.x,.59,u);
+#endif
 #ifdef SURF
   vSurf.w=h+bedDepth;
   // Fade each sample before interpolation. The last bubbles vanish
@@ -180,4 +215,9 @@ void main(){
   vP=vec3(xz.x,uWaterOrigin.y+h,xz.y);
 #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
+#ifndef CASCADE
+  // Keep the interface in front of a diving eye even inside the
+  // camera's near plane. The fragment restores ordinary scene depth.
+  gl_Position.z=mix(gl_Position.w,gl_Position.z,.01);
+#endif
 }

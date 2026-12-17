@@ -11,6 +11,8 @@ import {
   NearestFilter,
   LinearMipmapLinearFilter,
   Mesh,
+  Box3,
+  Group,
   BufferGeometry,
   Float32BufferAttribute,
   Scene,
@@ -46,10 +48,14 @@ import { WetAtlas } from './wetness'
 import { Vapour, type VapourOptions } from './vapour'
 import vapourGLSL from './shaders/vapour.glsl?raw'
 import { WaterPass } from './water-pass'
+import caustics from './shaders/caustics.glsl?raw'
+import room from './shaders/room.glsl?raw'
 import { Optics } from './optics'
 import { Sensor } from './sensor'
 import { printSize, readStill, type StillOptions } from './still'
 import { ActorLayer, type Pass } from './actors'
+import { ClothField } from './cloth'
+import { ClothPass } from './cloth-pass'
 import { clamp, random } from './math'
 import { defaults } from './look'
 export { defaults, type Look } from './look'
@@ -160,6 +166,10 @@ export class TeaRenderer {
   readonly motion = new Vector2()
   readonly content: Content
   readonly actors: ActorLayer
+  readonly cloth = new ClothField()
+  private readonly clothPass: ClothPass
+  private readonly moving = new Group()
+  private readonly movingBounds = new Box3()
   readonly water: WaterField
   private waterPass?: WaterPass
   readonly environment: Environment
@@ -405,6 +415,14 @@ export class TeaRenderer {
       uShadowTexel: 1,
       uClip: 0,
       uRain: 1,
+      uMedium: new Vector4(0, 0, 0, 0),
+      uDive: new Vector3(),
+      uBasinCount: 0,
+      uBasin: Array.from({ length: 8 }, () => new Vector4()),
+      uWaterLight: Array.from({ length: 8 }, () => new Vector4()),
+      uWaterRange: Array.from({ length: 8 }, () => new Vector4()),
+      uWaterMotion: Array.from({ length: 8 }, () => new Vector4()),
+      uWaterFronts: Array.from({ length: 12 }, () => new Vector4()),
       uDensity: 1,
       uVignette: 1,
       uGrain: 1,
@@ -443,7 +461,7 @@ export class TeaRenderer {
       mat.forceSinglePass = true
       return mat
     }
-    const surface = transport + shelterGLSL + vapourGLSL + worldFS
+    const surface = transport + shelterGLSL + vapourGLSL + room + caustics + worldFS
     const m = (this.mat = {
       opaque: make(surface, true),
       glass: make(surface, true, { PANE: 1 }),
@@ -460,7 +478,7 @@ export class TeaRenderer {
       adapt: make(opticsGLSL + adaptFS),
       negative: make(opticsGLSL + negativeFS),
       bokeh: make(opticsGLSL + bokehFS),
-      out: make(opticsGLSL + vapourGLSL + finishFS),
+      out: make(opticsGLSL + vapourGLSL + caustics + finishFS),
       accumulate: make(historyFS),
       display: make(grain + displayFS),
     })
@@ -468,7 +486,9 @@ export class TeaRenderer {
     m.glass.transparent = true
     m.glass.depthWrite = false
     this.actors = new ActorLayer(content.pieces, (kind, pass) => this.material(kind, pass))
-    this.scene.add(this.actors.root)
+    this.clothPass = new ClothPass(this.uniforms, m)
+    this.moving.add(this.actors.root, this.clothPass.root)
+    this.scene.add(this.moving)
     this.staticPieces = content.pieces.filter(piece => !piece.part.model)
     const capacity = new Map<number, number>()
     for (const { part } of this.staticPieces) capacity.set(part.kind, (capacity.get(part.kind) ?? 0) + 1)
@@ -680,6 +700,7 @@ export class TeaRenderer {
       else mat.defines.SOLAR_TAPS = quality === 'balanced' ? 8 : quality === 'high' ? 12 : 18
       mat.needsUpdate = true
     }
+    this.clothPass.updateQuality()
     this.mat.hybrid.defines.SSR_STEPS = quality === 'ultra' ? 32 : quality === 'high' ? 25 : 19
     this.mat.hybrid.needsUpdate = true
     this.mat.volume.defines = {
@@ -765,6 +786,7 @@ export class TeaRenderer {
   }
   private visibility(pass: Pass, camera: Camera, eye = this.camera.position, window?: Matrix4) {
     this.actors.prepare(pass)
+    this.clothPass.prepare(pass)
     const threshold =
       pass === 'full' ? profiles[this.quality].detail : pass === 'torch' ? 14 : pass === 'sun' ? 100 : 0
     const cull = pass === 'full' ? this.primary : this.secondary
@@ -813,25 +835,31 @@ export class TeaRenderer {
     this.gpu.render(this.screen, this.ortho)
     this.visibility('mirror', cam, cam.position)
     this.actors.root.visible = false
+    this.clothPass.root.visible = false
     this.gpu.render(this.scene, cam)
   }
-  private dynamicShadows(movedSun: boolean) {
+  private dynamicShadows(movedSun: boolean, dt: number) {
     const { actors, uniforms: u, movingSun: cam, movingShadow: target, gpu } = this
-    const changes = actors.sync()
+    // Actor bounds must reflect this frame's transforms before the
+    // contact solver reads them, including nested and hidden actors.
+    const actorChanges = actors.sync()
+    this.cloth.advance(dt)
+    const changes = actorChanges | this.clothPass.sync(this.cloth.sheets)
+    const casters = this.movingBounds.copy(actors.casters).union(this.clothPass.casters)
     if (changes & 4) this.mirrorDirty = true
-    if (!this.actorsDirty && !(changes & 2) && (!movedSun || actors.casters.isEmpty())) return
+    if (!this.actorsDirty && !(changes & 2) && (!movedSun || casters.isEmpty())) return
     if (this.actorsDirty || changes & 2) this.lastTorch.invalidate()
     this.actorsDirty = false
     this.mirrorDirty = true
-    if (actors.casters.isEmpty()) {
+    if (casters.isEmpty()) {
       u.uDynamic.value = 0
       u.tDynamic.value = this.shadow.depthTexture
       return
     }
     const size = profiles[this.quality].torch
     target.setSize(size, size)
-    const radius = Math.max(0.15, actors.casters.getSize(this.temp).length() * 0.508)
-    const center = actors.casters.getCenter(this.temp)
+    const radius = Math.max(0.15, casters.getSize(this.temp).length() * 0.508)
+    const center = casters.getCenter(this.temp)
     cam.left = cam.bottom = -radius
     cam.right = cam.top = radius
     cam.near = 0.04
@@ -842,9 +870,10 @@ export class TeaRenderer {
     cam.updateMatrixWorld()
     this.movingMatrix.multiplyMatrices(bias, cam.projectionMatrix).multiply(cam.matrixWorldInverse)
     actors.prepare('dynamic')
+    this.clothPass.prepare('dynamic')
     gpu.setRenderTarget(target)
     gpu.clear()
-    gpu.render(actors.root, cam)
+    gpu.render(this.moving, cam)
     u.tDynamic.value = target.depthTexture
     u.uDynamic.value = (radius * 2) / size
   }
@@ -891,6 +920,7 @@ export class TeaRenderer {
     this.drawScreen(this.mat.sky, target)
     this.visibility('mirror', mirror, cam.position, target.scissorTest ? window.crop : undefined)
     this.gpu.render(this.scene, mirror)
+    this.waterPass?.reflect(this.gpu, mirror)
   }
   /** Photograph the current pose at a resolution independent of the display.
    * Finish submitting all samples at one simulation instant, then let the GPU
@@ -955,6 +985,9 @@ export class TeaRenderer {
     this.vapour?.advance(dt)
     u.uExtinction.value = this.vapour?.extinction ?? 0
     this.water.advance(dt, weather.rain)
+    // Static room captures should never freeze a frame of moving light.
+    // WaterPass fills these again for the live views after capture.
+    u.uMedium.value.w = u.uBasinCount.value = 0
     const sheet = this.water.floor,
       cover = this.environment.shelter
     if (this.wetAtlas && (sheet !== this.wetAtlas.field || cover !== this.wetAtlas.shelter)) {
@@ -1033,7 +1066,7 @@ export class TeaRenderer {
       }
       this.shadowDirty = false
     }
-    this.dynamicShadows(movedSun)
+    this.dynamicShadows(movedSun, dt)
     const torchFocal = this.flashlight.height * this.torch.projectionMatrix.elements[5] * 0.5
     if (this.flash > 0.001 && !this.lastTorch.reusable(cam, torchFocal, 0.75, 0.32)) {
       this.torch.position.set(0.085, -0.075, 0.01).applyQuaternion(cam.quaternion).add(cam.position)
@@ -1042,7 +1075,7 @@ export class TeaRenderer {
       this.lastTorch.save(cam, time)
     }
     this.primary.update(cam, cam.position)
-    const heights = this.content.world.config.mirrors
+    let heights = this.content.world.config.mirrors
     if (this.water.surfaces.size) {
       this.waterPass ??= new WaterPass(
         u,
@@ -1051,13 +1084,19 @@ export class TeaRenderer {
         heights,
         this.frame,
       )
-      this.waterPass.prepare(this.water.surfaces, this.primary, cam.far)
+      this.waterPass.prepare(this.water, this.primary, cam, this.actors)
+      if (this.waterPass.showDrops) this.mirrorDirty = true
+      heights = this.waterPass.heights
     } else if (this.waterPass) {
       this.waterPass.dispose()
       this.waterPass = undefined
     }
     let visiblePlanes = look.water > 0 ? this.primary.planes : 0
     for (let i = 0; i < heights.length; i++) {
+      if (u.uPlanes.value.getComponent(i) !== heights[i]) {
+        this.cachedViews[i].invalidate()
+        u.uPlanes.value.setComponent(i, heights[i])
+      }
       if (cam.position.y < heights[i] + 0.02) visiblePlanes &= ~(1 << i)
       if (!(visiblePlanes & (1 << i)) || this.primary.newReceivers & (1 << i)) this.cachedViews[i].invalidate()
     }
@@ -1092,8 +1131,22 @@ export class TeaRenderer {
     p[8] += this.subpixel.x * 2
     p[9] += this.subpixel.y * 2
     u.uPhase.value = (phase * 0.61803398875) % 1
+    if (this.waterPass?.needsBackdrop) {
+      // Draw the opaque room once. Save its colour and depth before
+      // moving actors can hide it, keeping panes in the transparent pass.
+      const panes = this.batches[Kind.glass]
+      const glazed = panes?.visible
+      if (panes) panes.visible = false
+      this.moving.visible = false
+      gpu.render(this.scene, cam)
+      this.waterPass.backdrop(gpu, this.frame)
+      this.moving.visible = true
+      for (const batch of this.batches) if (batch) batch.visible = false
+      if (panes) panes.visible = glazed
+    }
     gpu.render(this.scene, cam)
     this.waterPass?.draw(gpu, cam, this.frame)
+    if (this.clothPass.sheer.children.length) gpu.render(this.clothPass.sheer, cam)
     u.uCascade.value = this.waterPass?.hasCascade ?? false
     if (look.dust > 0) gpu.render(this.dust, cam)
     if (weather.rain > 0.002) {
@@ -1182,6 +1235,8 @@ export class TeaRenderer {
     ])
       t.dispose()
     this.actors.clear()
+    this.cloth.dispose()
+    this.clothPass.dispose()
     this.reflections.dispose()
     for (const m of Object.values(this.mat)) m.dispose()
     for (const piece of this.content.pieces) piece.geometry.dispose()

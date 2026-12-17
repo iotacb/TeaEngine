@@ -125,13 +125,28 @@ try {
   // original Sun Court controls, footstep events and restart logic intact.
   const water = readFileSync(join(project, 'docs/water.md'), 'utf8')
   const steps = [...water.matchAll(/^```ts\r?\n([\s\S]*?)^```/gm)].map(match => match[1])
-  assert.equal(steps.length, 6)
+  assert.equal(steps.length, 7)
   const [puddle, wading, ...recipes] = steps
+  const lift = recipes.find(code => code.includes('const basin = r.water.add('))
+  assert.ok(lift)
+  const cloth = readFileSync(join(project, 'docs/cloth.md'), 'utf8')
+  const panels = [...cloth.matchAll(/^```ts\r?\n([\s\S]*?)^```/gm)].map(match => match[1])
+  assert.equal(panels.length, 4)
+  writeFileSync(join(relay, 'cloth.ts'), panels.join('\n'))
   const starter = readFileSync(join(project, 'main.ts'), 'utf8')
   assert.ok(starter.includes('player.update(dt, command)') && starter.includes('runtime.start()'))
   writeFileSync(
     join(relay, 'water.ts'),
-    starter.replace('player.update(dt, command)', wading).replace('runtime.start()', puddle + '\nruntime.start()'),
+    "import { hangCurtain } from './cloth'\n" +
+      starter
+        .replace('player.update(dt, command)', wading)
+        .replace(
+          'runtime.start()',
+          puddle +
+            '\nObject.assign(window,{ curtain: hangCurtain(r, player), lift: () => {\n' +
+            lift +
+            '\nreturn { basin, deck, restoreGravity } } })\nruntime.start()',
+        ),
   )
   writeFileSync(
     join(relay, 'lab.html'),
@@ -225,8 +240,45 @@ try {
     await game.keyboard.up('w')
     await game.keyboard.press('r')
     await game.waitForFunction(() => window.player.z === 5.7)
+    const installed = await game.evaluate(() => {
+      const { renderer: r } = window.runtime
+      const [puddle] = r.water.surfaces
+      const [panel] = r.cloth.sheets
+      const active = panel === window.curtain.panel && panel.pinned(2, 0)
+      const drop = puddle.lift(0, 2.4, { radius: 0.17, target: [0, 1.5, 2.4] })
+      puddle.prime(1.3)
+      const lifted =
+        drop.position[1] > 1 && puddle.level < puddle.restLevel && r.water.mediumAt(drop.position) === puddle
+      const hit = r.cloth.sweepSphere([0, 2.5, 5], [0, 2.5, 1], 0.22)
+      return [active, lifted, puddle.volumes.length, hit?.cloth === panel && hit.center[2] > 3.2]
+    })
+    assert.deepEqual(installed, [true, true, 1, true])
+    await game.waitForFunction(() => [...window.runtime.renderer.water.surfaces][0].time > 1.5)
+    const landing = await game.evaluate(() => {
+      const { renderer: r } = window.runtime
+      const { basin, deck, restoreGravity } = window.lift()
+      basin.prime(3.2)
+      deck.clear()
+      restoreGravity()
+      basin.prime(1.6)
+      r.draw(window.runtime.time, 0)
+      const state = [deck.elevationAt(4.5, 0), deck.litres > 0, basin.volumes.length, r.gpu.getContext().getError()]
+      r.water.remove(basin)
+      r.water.wetFloor()
+      return state
+    })
+    assert.deepEqual(landing, [0.16, true, 0, 0])
+    assert.deepEqual(
+      await game.evaluate(() => {
+        const { renderer: r } = window.runtime
+        window.curtain.remove()
+        r.water.clear()
+        return [r.cloth.sheets.size, [...r.water.surfaces][0].volumes.length, r.gpu.getContext().getError()]
+      }),
+      [0, 0, 0],
+    )
     assert.deepEqual(issues, [])
-    console.log('Water guide compiled all recipes and verified the puddle mask, splash, wading and restart.')
+    console.log('Verified the packaged water and cloth recipes, including wading, lifting, overflow and cleanup.')
   } finally {
     await demo.close()
   }

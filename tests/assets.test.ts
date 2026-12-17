@@ -15,7 +15,7 @@ async function dimensions(path: string, width: number, height = width) {
   assert.equal(info.height, height, path)
 }
 
-for (const name of ['meridian', 'water']) {
+for (const name of ['meridian', 'water', 'drift']) {
   test(name + ' includes current lighting, valid mesh streams and both texture sizes', () => checkWorld(name))
 }
 
@@ -31,7 +31,7 @@ async function checkWorld(name: string) {
     assert.equal(key, lighting.transport, id + ' lighting is stale. Bake the scene again.')
     assert.equal(world.atlas, lighting.atlas)
     assert.equal(lighting.probes, nx * ny * nz)
-    await dimensions(base + 'map' + suffix + '.webp', world.atlas)
+    await dimensions(base + 'map' + suffix + '.webp', world.atlas, world.atlas * (world.config.directional ? 2 : 1))
     await dimensions(base + 'probes' + suffix + '.webp', nx * ny, nz * 6)
   }
   const { files, relief, weather } = world.library
