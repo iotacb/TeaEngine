@@ -1,9 +1,22 @@
-import { TAU, tint, Y, Z, type Material, type World, type V3 } from '@tea-engine/core/author'
+import {
+  FX,
+  Kind,
+  TAU,
+  norm,
+  random,
+  tint,
+  Y,
+  Z,
+  type Material,
+  type World,
+  type V3,
+} from '@tea-engine/core/author'
 import { ballRadius } from './drift-layout'
+import { rideOns } from './ride-ons'
 
 // Welded vinyl panels. The narrow lips follow the actual curved seams,
 // so they pick up a moving highlight in both direct light and reflections.
-export function inflatables(w: World, base: Material) {
+export function inflatables(w: World, base: Material, printLayer: number) {
   const film = {
     ...base,
     rough: 0.21,
@@ -87,5 +100,75 @@ export function inflatables(w: World, base: Material) {
     w.ellipsoid(gold, [0, 0.104, -0.646], [0.421, 0.114, 0.205], 36, 12)
     w.ring(white, [0, 0.104, -0.646], Y, 0.14, 0.006, 24, 5)
     valve([0.327, 0.086, 0.2])
+  })
+  rideOns(w, film, printLayer, valve)
+
+  w.model('crystal', () => {
+    // A thin rose-tinted shell. Both the upper and lower halves transmit
+    // the pool, with an opaque weld, valve and foil confetti inside.
+    const shell = tint(
+      {
+        ...base,
+        trace: false,
+        kind: Kind.glass,
+        fx: FX.pane,
+        rough: 0.064,
+        finish: {
+          name: 'Clear vinyl',
+          ior: 1.46,
+          thickness: 0.004,
+          absorptionDistance: 0.013,
+          transmission: 0.919,
+          frost: 0.026,
+          normalScale: 0.18,
+        },
+      },
+      0xff87a2,
+    )
+    const point = (a: number, b: number, d = 1): V3 => {
+      const r = 0.4 + 0.146 * Math.cos(b) * d
+      return [r * Math.sin(a), 0.14 * Math.sin(b) * d, r * Math.cos(a)]
+    }
+    const normal = (a: number, b: number) =>
+      norm([Math.sin(a) * Math.cos(b), (Math.sin(b) * 0.146) / 0.14, Math.cos(a) * Math.cos(b)])
+    // The bottom sheet has a stronger dye. Both sheets share the same
+    // optical controls and meet at the weld with a continuous normal.
+    for (const [i, sheet] of [shell, tint(shell, 0xff456d)].entries()) {
+      w.grid(
+        sheet,
+        88,
+        12,
+        (u, v) => point(u * TAU, (i + v) * Math.PI),
+        (u, v) => normal(u * TAU, (i + v) * Math.PI),
+      )
+    }
+    for (const radius of [0.254, 0.546]) {
+      w.ring(rose, [0, 0, 0], Y, radius, 0.0055, 88, 6)
+      w.ring(white, [0, 0.008, 0], Y, radius, 0.0025, 88, 5)
+    }
+    // Narrow, paired pinstripes describe the curve of the clear chamber
+    // when the colour behind the ring matches the water in front of it.
+    for (let i = 0; i < 4; i++) {
+      const a = (TAU * (i + 0.5)) / 4
+      for (const [offset, color] of [
+        [-0.037, rose],
+        [0.037, white],
+      ] as const) {
+        w.tube(
+          color,
+          Array.from({ length: 13 }, (_, j) => point(a + offset, (j * Math.PI) / 12)),
+          0.0035,
+          5,
+        )
+      }
+    }
+    const foil = tint({ ...base, metal: 0.78, rough: 0.24 }, 0xffc073)
+    const pick = random(0x71b9)
+    for (let i = 0; i < 110; i++) {
+      const a = pick(0, TAU),
+        b = pick(-Math.PI, 0.57)
+      w.disc([foil, white, rose, foil][i % 4], point(a, b, 0.93), normal(a, b), pick(0.005, 0.013), 6)
+    }
+    valve([0, 0.14, 0.4])
   })
 }

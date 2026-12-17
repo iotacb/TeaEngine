@@ -548,7 +548,7 @@ for (const [id, mat] of [
       w.ring(mat, [0, 0, z], Z, 0.064, 0.012, 10, 5)
     }
   })
-inflatables(w, pearl)
+inflatables(w, pearl, 8)
 
 await pack(w, 'drift', {
   files: [
@@ -560,8 +560,9 @@ await pack(w, 'drift', {
     'press-deck',
     'lido-foliage',
     'press-shale',
+    'lido-vinyl',
   ],
-  relief: [1, 2, 3, 4, 5, 7],
+  relief: [1, 2, 3, 4, 5, 7, 8],
   masks: [3, 4],
   weather: 'weather',
 })

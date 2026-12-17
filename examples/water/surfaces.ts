@@ -219,8 +219,76 @@ async function foliage() {
   await kit.add('lido-foliage', await image(pixels, 4), { quality: 94 })
 }
 
+// The two printed vinyl skins share a sheet. Each row runs tail to nose,
+// from the centre of the back down one flank to the belly. The opposite
+// flank uses the same print. Leave a margin for the smaller mip levels.
+async function vinyl() {
+  const pick = random(8347)
+  const spots: string[] = []
+  for (let i = 0; i < 53; i++) {
+    const x = pick(44, 767),
+      y = pick(84, 212)
+    const radius = pick(4, 17)
+    const color = ['#187331', '#269b35', '#d2f749', '#367e21'][i % 4]
+    spots.push(`<ellipse cx="${x}" cy="${y}" rx="${radius}" ry="${radius * pick(0.56, 0.93)}" fill="${color}"/>`)
+  }
+  const teeth = Array.from({ length: 8 }, (_, i) => {
+    const x = 777 + 24 * i,
+      y = 204 + 13 * Math.sin(i * 0.4)
+    return `<path d="M${x} ${y} q8 ${i % 3 ? 32 : 46} 17 2" fill="#ffffeb"/>`
+  })
+  const print = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
+    <path fill="#091525" d="M0 0H1024V512H0Z"/>
+    <path fill="#fffdf3" d="M0 247 Q130 247 195 225
+      C237 211 287 148 368 162 C313 190 265 254 365 286
+      C441 311 520 342 635 323 Q718 308 792 254 Q830 241 891 265
+      Q936 282 983 249 L1024 249 V512 H0Z"/>
+    <path fill="#425568" d="M292 0H457 Q384 34 357 77 Q358 26 292 0"/>
+    <path fill="#fffff8" d="M645 133 C663 90 775 113 788 152
+      C805 201 681 184 651 155 Q641 146 645 133"/>
+    <circle cx="819" cy="210" r="20" fill="#040a16" stroke="#bfdce4" stroke-width="4"/>
+    <ellipse cx="817" cy="209" rx="14" ry="15" fill="#477792"/>
+    <circle cx="821" cy="207" r="12" fill="#060911"/>
+    <circle cx="826" cy="202" r="5" fill="#ffffff"/>
+    <circle cx="816" cy="214" r="2" fill="#c6f4ff"/>
+    <path d="M776 272 Q782 254 807 255 Q901 291 960 264" fill="none" stroke="#081221" stroke-width="5"/>
+    <g transform="translate(0 512)">
+      <path fill="#82d60d" d="M0 0H1024V512H0Z"/>
+      <path fill="#44b812" d="M0 0H775Q737 126 640 86 T465 87 T250 95 T0 70Z"/>
+      <path fill="#ceed39" d="M0 207Q84 282 202 221 T396 234 T596 224 T791 233 T1024 184 V512H0Z"/>
+      ${spots.join('')}
+      <path fill="#fff497" d="M0 258Q155 293 329 276 T630 271 Q737 270 779 216 Q861 244 955 219 L1024 215 V512H0Z"/>
+      <path fill="#173927" d="M751 173 Q813 230 959 194 L1024 189 V223 L958 227 Q798 263 751 173"/>
+      <path d="M751 174q-8 -11 -17 0" fill="none" stroke="#173927" stroke-width="7" stroke-linecap="round"/>
+      ${teeth.join('')}
+      <g fill="#398827"><circle cx="851" cy="161" r="5"/><circle cx="872" cy="152" r="4"/>
+        <circle cx="870" cy="175" r="3"/><circle cx="890" cy="169" r="6"/></g>
+    </g>
+  </svg>`
+  // Shallow ripples in the vinyl catch the windows, especially around the
+  // welded join. The ink itself has no relief.
+  const height = Buffer.alloc(L),
+    rough = Buffer.alloc(L)
+  for (let i = 0; i < L; i++) {
+    const x = i % N,
+      y = Math.floor(i / N) % 512
+    const join = Math.abs(y - 256)
+    const ribs = Math.sin(0.27 * x + noise.d[i] * 2 + 0.11 * join)
+    const crinkle = (5 * noise.f[i] + 4 * ribs) * Math.exp(-join / 23)
+    height[i] = sat(128 + 16 * noise.wide(i) + crinkle - 19 * Math.exp(-0.32 * join * join))
+    rough[i] = sat(52 + 6 * noise.wide(i) + 10 * noise.fine(i) + 22 * Math.exp(-join / 7))
+  }
+  await kit.add('lido-vinyl', Buffer.from(print), {
+    height: await image(height, 1),
+    roughness: await image(rough, 1),
+    strength: 0.62,
+    quality: 97,
+  })
+}
+
 await ceramic()
 await brushed()
 await limewash()
 await foliage()
-console.log('Compiled glazed tile, brushed alloy, limewash and foliage', kit.library)
+await vinyl()
+console.log('Compiled glazed tile, brushed alloy, limewash, foliage and vinyl', kit.library)

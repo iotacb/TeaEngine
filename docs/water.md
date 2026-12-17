@@ -16,7 +16,11 @@ In the [TeaEngine checkout](https://github.com/iotacb/TeaEngine), run `npm ci` a
 | [Waterfall](#route-a-waterfall-over-rocks) · `/water.html#waterfall` | Switch **Flow** off, let the stream drain, then restart it. | A 3D stream feeding a lake, with `waterTerrain` for rock collisions |
 | [Drift](#lift-water-and-swim-through-it) · `/water.html#drift` | Enter a suspended drop, release it and dive through the bubbles. | Deformable volumes, underwater views, reflected caustics and [cloth](cloth.md) |
 
-At `/water.html?floats&materials#drift`, try the floating loungers and vinyl rings with **WASD** and drag to look. **T** or the ring button toggles the toys, **M** opens the materials and **R** restores the starting positions. This layout uses the same basin as Drift and starts with the suspended water released. Use `/water.html?materials#pool` to compare a wet deck with the outdoor waterfall. Add `webgpu` or `webgl` to the query before the hash to choose the renderer. The [surface guide](finishes.md#physical-finishes) explains wetness and glass.
+At `/water.html?floats&materials#drift`, use **WASD** to move and drag to look. Approach the orca in the window lane or the crocodile in the near lane. Swim into the side of the nose or tail to turn it. Press **F** to dive under it and **F** again to surface. The balls, rings and loungers bob alongside them. **T** or the ring button toggles all 16 toys and **R** restores their starting positions. This layout starts with the suspended water released.
+
+Press **M** and select **Clear vinyl** to change the rose-tinted ring near the starting deck. The **Glass** controls adjust its tint, transmission and frost independently of the windows. Select **Vinyl** for the opaque toys and their printed markings.
+
+Use `/water.html?materials#pool` to compare a wet deck with the outdoor waterfall. Add `webgpu` or `webgl` to the query before the hash to choose the renderer. The [surface guide](finishes.md#physical-finishes) explains wetness and glass.
 
 Use the camera button or **P** to download the current view without controls. It saves a [linear OpenEXR](engine.md#export-a-linear-hdr-photograph) when floating-point readback is available, or a graded JPEG in compatibility mode. The game continues after capture. The button's tooltip shows which format is active.
 

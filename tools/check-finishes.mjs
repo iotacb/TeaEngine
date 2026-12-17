@@ -28,9 +28,11 @@ async function checkFloats(page) {
   const result = await page.evaluate(() => {
     const { tea, walker, runtime } = window
     const pool = [...tea.water.surfaces][0]
-    const items = tea.actors.root.children.filter(
-      a => ['lounger', 'mint', 'buoy', 'ball', 'pink', 'sunball'].includes(a.name) && a.visible,
-    )
+    const items = tea.actors.root.children.filter(a => a.visible && !['ivory', 'coral'].includes(a.name))
+    const toys = ['whale', 'crocodile', 'crystal'].map(name => {
+      const { position, rotation } = items.find(a => a.name === name)
+      return { name, x: position.x, z: position.z, yaw: rotation.y }
+    })
     const float = items.find(a => a.name === 'mint')
     const start = float.position.clone()
     walker.place({ x: start.x - 0.24, y: 0, z: start.z, pitch: 0, yaw: 0 })
@@ -43,18 +45,87 @@ async function checkFloats(page) {
       a =>
         a.position.toArray().every(Number.isFinite) && Math.abs(a.position.x) > 0.34 && Math.abs(a.position.z) < 9,
     )
-    return { moved, valid, count: items.length, volumes: pool.volumes.length }
+    return { moved, valid, count: items.length, volumes: pool.volumes.length, toys }
   })
   assert.equal(result.volumes, 0)
-  assert.equal(result.count, 13)
+  assert.equal(result.count, 16)
   assert.ok(result.valid && result.moved > 0.1, 'Floating vinyl did not respond to the swimmer')
+  // Push across the nose, away from the animal's centre. Compare with
+  // the same wave sequence without a swimmer to exclude ordinary drift.
+  for (const toy of result.toys) {
+    const simulate = async push => {
+      await page.keyboard.press('r')
+      return page.evaluate(
+        ({ toy, push }) => {
+          const { tea, runtime, walker } = window
+          const actor = tea.actors.root.children.find(a => a.name === toy.name)
+          const p = actor.position
+          if (p.x !== toy.x || p.z !== toy.z || actor.rotation.y !== toy.yaw)
+            throw Error('Reset failed for ' + toy.name)
+          if (push) {
+            const reach = toy.name === 'crystal' ? 0 : 0.74
+            const c = Math.cos(toy.yaw),
+              s = Math.sin(toy.yaw)
+            walker.place({ x: p.x + s * reach + 0.31 * c, z: p.z + c * reach - 0.31 * s, y: 0, pitch: 0, yaw: 0 })
+          }
+          for (let i = 0; i < 32; i++) {
+            runtime.before(i / 30, 1 / 30)
+            tea.water.advance(1 / 30)
+          }
+          return [p.x, p.z, actor.rotation.y]
+        },
+        { toy, push },
+      )
+    }
+    const [x, z, yaw] = await simulate(false)
+    const [px, pz, angle] = await simulate(true)
+    assert.ok(Math.hypot(px - x, pz - z) > 0.12, toy.name + ' did not move on contact')
+    if (toy.name !== 'crystal') assert.ok(Math.abs(angle - yaw) > 0.08, toy.name + ' did not turn on contact')
+  }
+  // A spring by itself lets a moving swimmer enter the whale. Check the
+  // surface approach, then make sure a dive can take us under its belly.
+  await page.keyboard.press('r')
+  await page.evaluate(() => {
+    const p = window.tea.actors.root.children.find(a => a.name === 'whale').position
+    window.walker.place({ x: p.x, y: 0, z: p.z + 1.23, yaw: 0, pitch: 0 })
+  })
+  await page.keyboard.down('w')
+  const approach = await page.evaluate(() => {
+    const { walker, tea, runtime } = window
+    const p = tea.actors.root.children.find(a => a.name === 'whale').position
+    const start = walker.z
+    let nearest = Infinity
+    for (let i = 0; i < 40; i++) {
+      runtime.before(i / 30, 1 / 30)
+      tea.water.advance(1 / 30)
+      nearest = Math.min(nearest, Math.hypot(walker.x - p.x, walker.z - p.z))
+    }
+    return { travel: start - walker.z, nearest }
+  })
+  await page.keyboard.up('w')
+  assert.ok(approach.travel > 1 && approach.nearest > 0.56, 'Swimmer entered the whale')
+  await page.keyboard.press('r')
+  await page.keyboard.press('f')
+  const dive = await page.evaluate(() => {
+    const { walker, tea, runtime } = window
+    const p = tea.actors.root.children.find(a => a.name === 'whale').position
+    for (let i = 0; i < 58; i++) {
+      if (i === 48) walker.place({ x: p.x, z: p.z, y: 0, yaw: 0, pitch: 0 })
+      runtime.before(i / 30, 1 / 30)
+      tea.water.advance(1 / 30)
+    }
+    return { y: tea.camera.position.y, distance: Math.hypot(walker.x - p.x, walker.z - p.z) }
+  })
+  assert.ok(dive.y < -1 && dive.distance < 0.1, 'Diving beneath the whale pushed it away')
+  await page.keyboard.press('f')
+  await page.keyboard.press('r')
   await page.keyboard.press('g')
   assert.ok(await page.evaluate(() => [...window.tea.water.surfaces][0].volumes.length > 1))
   await page.keyboard.press('r')
   assert.ok(await page.evaluate(() => [...window.tea.water.surfaces][0].volumes.length === 0))
   const count = await page.evaluate(() => window.tea.actors.count)
   await page.getByRole('button', { name: 'Floating toys' }).click()
-  assert.equal(await page.evaluate(() => window.tea.actors.count), count - 13)
+  assert.equal(await page.evaluate(() => window.tea.actors.count), count - result.count)
   await page.keyboard.press('t')
   assert.equal(await page.evaluate(() => window.tea.actors.count), count)
 }
@@ -162,6 +233,10 @@ export async function checkFinishes(browser, url, backend, setup) {
     tint: 0xf1a556,
     metalness: 0,
     roughnessScale: 3.85,
+  })
+  await compare('Clear vinyl', [3.38, 1.31, 8.64, 2.86, 0.04, 7.61], 'Glass', {
+    transmission: 0.23,
+    tint: 0x94eaef,
   })
   await compare('Glazing', [-5.58, 1.64, 6.51, -8.6, 1.9, 1.83], 'Glass', {
     tint: 0x93d8fa,

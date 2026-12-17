@@ -6,6 +6,7 @@ import {
   deck,
   floatCount,
   floatSpan,
+  laneX,
   poolDepth,
   poolLength,
   poolWidth,
@@ -159,7 +160,7 @@ export function startDrift(
       for (const volume of pool.volumes) volume.release()
       return
     }
-    const target: V3 = [-0.46, 2.38, 0.33]
+    const target: V3 = [laneX, 2.38, 0.33]
     if (core && pool.volumes.includes(core)) {
       for (const volume of pool.volumes) {
         volume.gravity = 0
@@ -169,7 +170,7 @@ export function startDrift(
       }
       return
     }
-    core = pool.lift(-0.46, 0.33, { radius: 1.56, submergence: 1.23, velocity: [0.74, 0.83, -0.35], target })
+    core = pool.lift(laneX, 0.33, { radius: 1.56, submergence: 1.23, velocity: [0.74, 0.83, -0.35], target })
     const count = app.mobile ? 27 : 51
     for (let i = 0; i < count; i++) {
       const a = i * 2.39996,
@@ -248,7 +249,7 @@ export function startDrift(
       atCurtain
         ? { x: rail.x, y: deck, z: rail.z + (narrow ? 4.12 : 3.37), pitch: -0.084, yaw: 0 }
         : study
-          ? { x: narrow ? 3.13 : 5.35, y: deck, z: 10.01, pitch: narrow ? -0.34 : -0.29, yaw: 0.55 }
+          ? { x: 5.35, y: deck, z: 10.01, pitch: narrow ? -0.303 : -0.29, yaw: narrow ? 0.81 : 0.55 }
           : {
               x: narrow ? -3.12 : -5.68,
               y: deck,
@@ -559,7 +560,7 @@ export function startDrift(
     const point = (i: number): V3 => {
       const z = i * floatSpan - end
       const w = Math.exp(-0.097 * (z - (core?.position[2] ?? 0)) ** 2)
-      const x = -0.46 + 0.039 * Math.sin(z * 1.41 + tick * 0.82) + ((core?.position[0] ?? -0.46) + 0.46) * w
+      const x = laneX + 0.039 * Math.sin(z * 1.41 + tick * 0.82) + ((core?.position[0] ?? laneX) - laneX) * w
       const target = (pool.heightAt(x, z) ?? pool.level) + 0.032 + w * rise
       if (!dt) {
         heights[i] = target
@@ -638,7 +639,7 @@ export function startDrift(
         core.impulse([force(0), force(1), force(2)])
       } else
         core.hold([
-          -0.46 + 0.22 * Math.sin(tick * 0.75),
+          laneX + 0.22 * Math.sin(tick * 0.75),
           2.31 + 0.21 * Math.sin(tick * 1.21),
           0.33 + 0.36 * Math.sin(tick * 0.59),
         ])

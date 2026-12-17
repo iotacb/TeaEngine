@@ -9,3 +9,4 @@ export const barHeight = rail.y + 0.066
 export const ballRadius = 0.235
 export const floatCount = 40
 export const floatSpan = poolLength / floatCount
+export const laneX = -0.46

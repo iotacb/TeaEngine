@@ -24,7 +24,7 @@ npm ci
 npm run dev
 ```
 
-Open the address printed by Vite. Try `/water.html?materials#pool` to change the wet deck, chrome and glazing. In `/water.html?floats&materials#drift`, walk around the indoor pool and push the floating toys. **N** changes the light, **T** toggles the floating toys in Drift, **M** opens material controls, **P** saves a [linear HDR photograph](docs/engine.md#export-a-linear-hdr-photograph) where supported and **H** hides the interface. Both variants leave the standard seven scenes available.
+Open the address printed by Vite. Try `/water.html?materials#pool` to change the wet deck, chrome and glazing. In `/water.html?floats&materials#drift`, push the inflatable orca, crocodile and clear ring around the indoor pool. **N** changes the light, **T** toggles the floating toys in Drift, **M** opens material controls, **P** saves a [linear HDR photograph](docs/engine.md#export-a-linear-hdr-photograph) where supported and **H** hides the interface. Both variants leave the standard seven scenes available.
 
 Compare `/water.html?webgpu&sdr#pool` with `/water.html?webgl#pool` on the same display. With no flags the runtime chooses a backend and display range automatically. See [WebGPU and HDR](docs/engine.md#webgpu-and-hdr) for the controls and compatibility details.
 
