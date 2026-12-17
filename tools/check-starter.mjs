@@ -1,5 +1,6 @@
 /** Exercise the end user's ZIP, lockfile, pregenerated assets and keyboard input. */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
@@ -9,7 +10,21 @@ import { launch, watchGraphics } from './browser.mjs'
 
 mkdirSync('.work/proof', { recursive: true })
 const cwd = resolve('.work/check-starter')
-const entries = unzipSync(readFileSync('release/TeaEngine-starter.zip'))
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const sdk = `tea-engine-core-${version}.tgz`
+const zip = 'TeaEngine-starter.zip'
+const sums = readFileSync('release/SHA256SUMS.txt', 'utf8').trim().split(/\r?\n/)
+assert.equal(sums.length, 2)
+function releaseFile(name) {
+  const bytes = readFileSync('release/' + name)
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  assert.ok(sums.includes(sha + '  ' + name), 'Stale release checksum for ' + name)
+  return bytes
+}
+const entries = unzipSync(releaseFile(zip))
+const pin = JSON.parse(new TextDecoder().decode(entries['package.json'])).dependencies['@tea-engine/core']
+assert.match(pin, /^file:\.\/vendor\/[\w.-]+\.tgz$/)
+assert.ok(releaseFile(sdk).equals(entries[pin.slice('file:./'.length)]), 'Starter and release SDK differ')
 for (const file of [
   'AGENTS.md',
   'docs/engine.md',

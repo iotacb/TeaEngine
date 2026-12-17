@@ -1,5 +1,5 @@
 import { cpSync, readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { archive } from './archive.mjs'
@@ -10,8 +10,9 @@ import { notices } from './notices.mjs'
 const root = JSON.parse(readFileSync('package.json', 'utf8'))
 const { vite, tsx, typescript } = root.devDependencies
 const bundle = 'release/tea-engine-core-' + root.version + '.tgz'
-const id = createHash('sha256').update(readFileSync(bundle)).digest('hex').slice(0, 12)
-const vendor = 'vendor/tea-' + id + '.tgz'
+const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+const sdkHash = digest(bundle)
+const vendor = 'vendor/tea-' + sdkHash.slice(0, 12) + '.tgz'
 const cwd = resolve('.work/starter')
 const file = name => join(cwd, name)
 const write = (name, object) => writeFileSync(file(name), JSON.stringify(object, null, 2) + '\n')
@@ -69,8 +70,13 @@ function npm(...args) {
 npm('install', '--no-fund', '--no-audit', '--ignore-scripts')
 npm('run', 'relight')
 npm('run', 'build')
+const starter = 'release/TeaEngine-starter.zip'
 archive(
   cwd,
   [...src, ...docs, vendor, 'package.json', 'package-lock.json', 'tsconfig.json', '.gitignore', 'public'],
-  'release/TeaEngine-starter.zip',
+  starter,
+)
+writeFileSync(
+  'release/SHA256SUMS.txt',
+  `${digest(starter)}  ${basename(starter)}\n${sdkHash}  ${basename(bundle)}\n`,
 )

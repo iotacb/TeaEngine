@@ -94,7 +94,7 @@ TeaEngine works best in spaces with fixed architecture and moving props. Three.j
 | --- | --- |
 | `npm run build` | Type-check and build the four browser examples into `dist/` |
 | `npm run engine` | Create the installable SDK under `release/` |
-| `npm run starter` | Build the SDK, bake Sun Court and create `release/TeaEngine-starter.zip` |
+| `npm run starter` | Build the SDK, bake Sun Court and create `release/TeaEngine-starter.zip` and `release/SHA256SUMS.txt` for both downloads |
 | `npm run relight` | Repack Meridian and replace its checked-in lighting |
 | `npm run textures:water` | Regenerate both resolutions of the pool materials using the included Foundry scans. |
 | `npm run relight:water` | Rebuild Tidewater's outdoor geometry and lighting. The included bake uses 256 samples and five bounces. |

@@ -1,6 +1,6 @@
 # Building games with TeaEngine
 
-This repository contains the engine, Meridian gallery, minimal viewer and Sun Court template. Stillwater is distributed separately. Keep game exports, local working files and application code outside the public engine tree.
+This repository contains the engine, Meridian, Foundry, Tidewater (including Drift), the minimal viewer and the Sun Court template. Stillwater is distributed separately. Keep game exports, local working files and application code outside the public engine tree.
 
 ## Start here
 
@@ -12,6 +12,12 @@ This repository contains the engine, Meridian gallery, minimal viewer and Sun Co
 
 Use the globally installed `teaengine` skill to build, remodel or review TeaEngine locations. Invoke it with `$teaengine` in Codex or `/teaengine` in Claude Code. For new locations, start with ImageGen concepts from multiple angles, then follow the skill to reconstruct the scene in 3D, generate textures, bake lighting and compare the rendered views with the concepts.
 
+### Before every GitHub release
+
+1. **Review and update the installed `teaengine` skill before pushing the release commit or tag to GitHub.** Compare the candidate with the previous published tag, including any pending changes. Check the actual SDK, defaults, asset formats, examples, build commands and migration steps against `SKILL.md`, its references, scripts and sample assets. Do this for every release, including patches.
+2. Correct stale guidance and helpers in the skill installation used by Codex and Claude Code. Record the reviewed engine version in the skill metadata. Keep personal reference images and private games outside the public repository and release assets.
+3. Run `npm run verify`, then run `node "<skill>/scripts/check-release.mjs"` from the engine root, replacing `<skill>` with the directory containing `SKILL.md`. Exercise changed helpers against the extracted starter or another relevant packaged consumer. Resolve mismatches before pushing, repeat affected checks if the candidate changes, and report what changed or why the skill was already current.
+
 ## Where to work
 
 | Change | Source entry |
@@ -19,7 +25,7 @@ Use the globally installed `teaengine` skill to build, remodel or review TeaEngi
 | Public browser API, authoring API, Node compiler, optional inspector | `src/engine/index.ts`, `src/engine/author.ts`, `tools/compiler.ts`, `src/lab/inspector.ts` |
 | Build, load and draw a frame | `tools/pack.ts`, `tools/bake.mjs`, `tools/baker.cpp`, `src/engine/load.ts`, `src/engine/runtime.ts`, `src/engine/renderer.ts`, `src/engine/shaders/` |
 | Starter game and package construction | `examples/starter/`, `tools/starter.mjs`, `tools/sdk.mjs` |
-| Gallery and minimal viewer | `examples/meridian/`, `examples/minimal.ts` |
+| Gallery, Foundry, Tidewater and minimal viewer | `examples/meridian/`, `examples/foundry/`, `examples/water/`, `examples/minimal.ts` |
 
 Keep game-specific rules, saves, controls, strings and asset IDs in the game. Keep Node-only imports out of the browser entry. A new public feature needs an export through the relevant entry, a consumer example, a test and an update to the matching guide. If changing binary layouts, consider both the loader and writer, format versions, both mesh detail levels, asset signatures and older builds.
 

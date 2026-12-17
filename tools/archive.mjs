@@ -16,7 +16,9 @@ export function archive(base, files, target) {
     entries[name] = [readFileSync(path), { level: packed ? 0 : 8 }]
   }
   for (const name of files) add(name)
-  const data = zipSync(entries)
+  // ZIP uses local calendar fields. Keep identical inputs independent of
+  // the build clock and time zone with the earliest representable date.
+  const data = zipSync(entries, { mtime: new Date(1980, 0, 1) })
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, data)
   console.log(target, Object.keys(entries).length, 'files', Math.round(data.length / 1024) + ' KiB')
