@@ -34,8 +34,8 @@ async function checkWorld(name: string) {
     await dimensions(base + 'map' + suffix + '.webp', world.atlas, world.atlas * (world.config.directional ? 2 : 1))
     await dimensions(base + 'probes' + suffix + '.webp', nx * ny, nz * 6)
   }
-  const { files, relief, weather } = world.library
-  for (const name of [...files, ...relief.map(i => files[i] + '-n')]) {
+  const { files, relief, masks = [], weather } = world.library
+  for (const name of [...files, ...relief.map(i => files[i] + '-n'), ...masks.map(i => files[i] + '-mask')]) {
     await dimensions('public/textures/' + name + '.webp', 1024)
     await dimensions('public/textures/' + name + '-sm.webp', 512)
   }
@@ -78,6 +78,17 @@ async function checkWorld(name: string) {
   assert.equal(full, world.chunks[0].reducedStart)
   assert.equal(coarse, world.indices)
   const attrs = new Uint32Array(vs.buffer)
+  // Both mesh levels must retain the one-based finish selector. Older
+  // meshes have zeroes in this reserved word and need no extra assets.
+  const used = new Set<number>()
+  for (let i = 0; i < coarse; i += 3) {
+    const row = (n: number) => attrs[idx[n] * (stride / 4) + 1] >>> 16
+    const slot = row(i)
+    if (slot !== row(i + 1) || slot !== row(i + 2) || slot > (world.finishes?.length ?? 0))
+      assert.fail('Crossed finish seam at ' + i)
+    if (slot) used.add(slot)
+  }
+  assert.equal(used.size, world.finishes?.length ?? 0)
   for (let i = full; i < coarse; i += 3) {
     const a = (idx[i] * stride) / 4,
       b = (idx[i + 1] * stride) / 4,

@@ -35,6 +35,17 @@ export class ReflectionWindow {
     this.left = this.bottom = 1
     this.right = this.top = -1
   }
+  /** Scale the quality tier's mirror resolution by visible coverage.
+   * Separate grow and shrink thresholds keep the same allocation when
+   * a walking camera sways back and forth along a boundary. */
+  scale(previous: number) {
+    if (this.right < this.left || this.top < this.bottom) return 1
+    const area = 0.25 * (this.right - this.left) * (this.top - this.bottom)
+    if (area < (previous < 0.8 ? 0.08 : 0.045)) return 0.68
+    if (area < (previous < 1 ? 0.22 : 0.14)) return 0.86
+    if (area > (previous > 1 ? 0.41 : 0.55)) return 1.16
+    return 1
+  }
   private include(p: Vector3) {
     if (p.z <= 1e-6) {
       this.left = this.bottom = -1

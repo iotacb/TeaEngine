@@ -1,4 +1,5 @@
-import { DataTexture, RGFormat, Vector2, Vector4, type WebGLRenderer } from 'three'
+import { DataTexture, RGFormat, Vector2, Vector4 } from 'three'
+import type { DrawDevice } from './device'
 import { clamp } from './math'
 import type { V2, V3 } from './types'
 import type { Shelter } from './shelter'
@@ -213,7 +214,7 @@ export class WetAtlas {
   refresh() {
     this.revision = -1
   }
-  update(gpu: WebGLRenderer) {
+  update(gpu: DrawDevice) {
     if (this.field.revision === this.revision) return
     this.field.write(this.pixels)
     gpu.initTexture(this.texture)

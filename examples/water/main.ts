@@ -9,6 +9,7 @@ import {
   type WaterSurface,
 } from '@tea-engine/core'
 import { Vector3 } from 'three'
+import { attachFinishEditor } from '@tea-engine/core/inspector'
 import { discharge, fillStream, point } from './stream'
 import { beach } from './beach'
 import { startDrift } from './drift'
@@ -30,6 +31,8 @@ async function open(initial: number) {
   const app = await TeaRuntime.create(canvas, {
     world,
     read,
+    backend: query.has('webgl') ? 'webgl2' : query.has('webgpu') ? 'webgpu' : 'auto',
+    output: query.has('hdr') ? 'hdr' : query.has('sdr') ? 'sdr' : 'auto',
     compat: query.has('compat'),
     inspectable: query.has('channels'),
   })
@@ -45,6 +48,7 @@ async function open(initial: number) {
     dust: 0,
     flare: 0.38,
   })
+  r.screenBounce = 0.91
   camera.far = 185
   camera.fov = 52
   camera.updateProjectionMatrix()
@@ -53,6 +57,9 @@ async function open(initial: number) {
   input.captureTab = false
   input.resume(false)
   const abort = new AbortController()
+  const edit = query.has('materials')
+  const editor = attachFinishEditor(r, { open: edit, selected: 'Deck' })
+  abort.signal.addEventListener('abort', editor.dispose)
   function choose(index: number) {
     // An embedded srcdoc view has no addressable path of its own.
     if (location.protocol !== 'about:' && location.hash !== scenes[index])
@@ -62,7 +69,7 @@ async function open(initial: number) {
       else select(index)
       return
     }
-    // Keep a single WebGL context across world switches. Release the
+    // Keep the same canvas across world switches. Release the
     // departing controls, textures, material programs and geometry.
     abort.abort()
     input.dispose()
@@ -76,6 +83,10 @@ async function open(initial: number) {
   const shortcuts = (key: string) => {
     if (/^Digit[1-7]$/.test(key)) choose(Number(key[5]) - 1)
     else if (key === 'KeyH') document.body.classList.toggle('clean')
+    else if (key === 'KeyM') {
+      editor.open = editor.element.hidden || !editor.open
+      editor.element.hidden = false
+    }
   }
   window.addEventListener('hashchange', () => choose(initialScene()), { signal: abort.signal })
   buttons.forEach((button, i) => {
@@ -115,13 +126,15 @@ async function open(initial: number) {
       size: [10, 12],
       resolution: 152,
       depth: 0.25,
-      clarity: 1.8,
-      refraction: 1.16,
-      caustics: 1.16,
+      clarity: 1.21,
+      refraction: 1.32,
+      caustics: 1.42,
+      capillary: 1.23,
+      projectedCaustics: 0.84,
       bubbles: 1.35,
-      swell: 0.032,
+      swell: 0.047,
       damping: 1.38,
-      color: [0.012, 0.23, 0.24],
+      color: [0.008, 0.143, 0.217],
       waterfalls: [
         {
           // Feed the tiled channel under the middle arch. The water runs
@@ -184,6 +197,7 @@ async function open(initial: number) {
     pilot.setAttribute('aria-pressed', String(on))
   }
   function select(index: number) {
+    editor.element.hidden = !edit && index !== 4
     const valley = index === 2
     const shore = index === 5
     // Sample the rock faces once and only allocate the mountain flow here.
@@ -203,8 +217,23 @@ async function open(initial: number) {
     boat.visible = scene < 2
     ring.visible = !valley
     r.look.density = valley ? 0.0075 : 0.006
-    r.look.exposure = valley ? 0.78 : defaults.exposure
-    r.look.contrast = valley ? 1.28 : 1.16
+    const terrace = scene === 3 || scene === 4
+    if (terrace && !app.mobile) {
+      // A local volume leaves the rest of the coast in clear air.
+      const mist = r.mist({
+        bounds: [21.1, 0.94, -6.8, 27.4, 4.35, -2.86],
+        cells: [28, 17, 20],
+        drift: [0.38, 0.05, 0.29],
+        lift: 0.63,
+        dissipation: 1.04,
+        extinction: 0.41,
+        tint: [0.56, 0.68, 0.77],
+      })
+      for (const x of [23.19, 23.76, 24.3, 24.9]) mist.add([x, 1.24, -5.27], 0.69, 1.08)
+      mist.advance(0.84)
+    } else r.mist()
+    r.look.exposure = valley ? 0.78 : terrace ? 0.66 : defaults.exposure
+    r.look.contrast = valley ? 1.28 : terrace ? 1.24 : 1.16
     camera.fov = valley ? 59 : shore ? 64 : 52
     camera.updateProjectionMatrix()
     helm(!matchMedia('(prefers-reduced-motion: reduce)').matches)

@@ -8,6 +8,103 @@ import { Vapour } from '../src/engine/vapour'
 import type { WorldData } from '../src/engine/types'
 import { material, reliefPatch, tilePanel, World } from '../src/engine/author'
 import { Materials, heightSampler } from '../tools/materials'
+import { MaterialFinishes } from '../src/engine/finishes'
+import { WaterField } from '../src/engine/water'
+import { validateWorld } from '../tools/pack'
+
+test('named finish edits are atomic, resettable and shared by wetness queries', () => {
+  const world = {
+    finishes: [{ name: 'Deck', wetness: 0.24, puddles: 0, clearcoat: 0.4 }],
+    receivers: [{ bounds: [-1, -0.01, -1, 1, 0.01, 1], plane: 0, spaces: 1, wet: 1, fx: 1, finish: 1 }],
+  } satisfies Pick<WorldData, 'receivers' | 'finishes'>
+  let changes = 0
+  const finishes = new MaterialFinishes(world.finishes, () => changes++)
+  const water = new WaterField(world, { data: [125, 128, 100, 255], width: 1, height: 1 }, finishes)
+  assert.deepEqual(finishes.names, ['Deck'])
+  assert.equal(water.wetness([0, 0, 0]), 0.24)
+  assert.equal(water.wetness([1.5, 0, 0]), 0)
+  const before = finishes.texture.version
+  assert.throws(() => finishes.set('Deck', { ior: 0.8, wetness: 0.75 }), /ior/)
+  assert.throws(() => finishes.set('Deck', { thickness: NaN }), /thickness/)
+  assert.throws(() => finishes.get('Walls'), /Unknown finish/)
+  assert.equal(finishes.get('Deck').wetness, 0.24)
+  assert.equal(finishes.texture.version, before)
+  finishes.set('Deck', { wetness: 0.8, puddles: 1 })
+  assert.equal(finishes.get('Deck').clearcoat, 0.4)
+  assert.equal(water.wetness([0, 0, 0]), 1)
+  assert.equal(world.finishes![0].wetness, 0.24)
+  finishes.reset('Deck')
+  assert.equal(water.wetness([0, 0, 0]), 0.24)
+  assert.equal(changes, 2)
+  assert.equal(finishes.texture.version, before + 2)
+  assert.throws(() => finishes.set('Deck', { tint: 0.5 }), /tint/)
+  assert.throws(() => finishes.set('Deck', { tint: 0x1000000 }), /tint/)
+  assert.equal(finishes.texture.image.data?.[20 + 18], 0xffffff)
+  finishes.set('Deck', { metalness: 0.65, tint: 0xa0e0dd })
+  assert.equal(finishes.texture.image.data?.[20 + 18], 0xa0e0dd)
+  finishes.set('Deck', { metalness: undefined })
+  assert.equal('metalness' in finishes.get('Deck'), false)
+  assert.equal(finishes.texture.image.data?.[20 + 17], -1)
+  water.exposedAt = x => x > 0
+  water.rainWetness = 0.34
+  assert.equal(water.wetness([-0.5, 0, 0]), 0.24)
+  assert.equal(water.wetness([0.5, 0, 0]), 0.34)
+  finishes.texture.dispose()
+})
+
+test('finish validation catches conflicting names, nonphysical fields and missing mask layers', () => {
+  const world = new World(JSON.parse(readFileSync('public/meridian/world.json', 'utf8')).config)
+  const one = material(0, 0xe9f1fb, 1, { finish: { name: 'Light', clearcoat: 0.6, ior: 1.55 } })
+  const two = material(0, 0xa8485b, 1, { finish: { ior: 1.55, name: 'Light', clearcoat: 0.6 } })
+  world.floor(one, [1, 0, 0], 2, 2)
+  world.floor(two, [-1, 0, 0], 2, 2)
+  const library = { files: ['test'], relief: [], masks: [0] }
+  assert.doesNotThrow(() => validateWorld(world, library))
+  assert.throws(() => validateWorld(world, { ...library, masks: [1] }), /mask layer/)
+  assert.throws(() => validateWorld(world, { ...library, masks: [0, 0] }), /mask layer/)
+  two.finish!.anisotropy = 1.1
+  assert.throws(() => validateWorld(world, library), /anisotropy/)
+  two.finish!.anisotropy = 0.32
+  assert.throws(() => validateWorld(world, library), /Conflicting settings/)
+})
+
+test('glTF ORM and independent wetness retain linear channels at both texture sizes', async () => {
+  const folder = '.work/mask-check',
+    m = new Materials(folder)
+  const png = (r: number, g: number, b: number) =>
+    sharp({ create: { width: 8, height: 8, channels: 3, background: { r, g, b } } })
+      .png()
+      .toBuffer()
+  const orm = await png(159, 72, 221),
+    wetMask = await png(94, 57, 38)
+  const paint = await m.add('porcelain', 0xfedede, { orm, wetMask, wetMaskChannel: 'green' })
+  assert.equal(paint.metal, 1)
+  assert.deepEqual(m.library.masks, [0])
+  assert.deepEqual(m.library.relief, [0])
+  for (const suffix of ['', '-sm']) {
+    const pixel = async (type: string) =>
+      sharp(folder + '/porcelain-' + type + suffix + '.webp')
+        .ensureAlpha()
+        .raw()
+        .toBuffer()
+    const value = await pixel('mask')
+    assert.deepEqual([...value.subarray(0, 4)], [159, 57, 221, 255])
+    assert.ok(Math.abs((await pixel('n'))[3] - (128 + (72 * 120) / 255)) < 1)
+  }
+  await m.add('glaze', 0xfedede, {
+    orm,
+    occlusion: wetMask,
+    occlusionChannel: 'blue',
+    metalness: wetMask,
+    metalnessChannel: 'red',
+  })
+  const overridden = await sharp(folder + '/glaze-mask.webp')
+    .ensureAlpha()
+    .raw()
+    .toBuffer()
+  assert.deepEqual([...overridden.subarray(0, 4)], [38, 255, 94, 255])
+  await assert.rejects(m.add('rust-mask'), /simple surface/)
+})
 
 test('independent roughness, normal convention and height survive both material libraries', async () => {
   const folder = '.work/surface-check'

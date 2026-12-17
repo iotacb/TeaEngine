@@ -1,6 +1,6 @@
 {
   "name": "tea-engine",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,12 +18,14 @@
     "cook": "tsx tools/cook.ts",
     "relight": "npm run cook && npm run bake -- meridian",
     "relight:foundry": "tsx examples/foundry/level.ts && npm run bake -- foundry",
+    "textures:water": "tsx examples/water/surfaces.ts",
     "relight:water": "tsx examples/water/level.ts && npm run bake -- water",
     "relight:drift": "tsx examples/water/bathhouse.ts && npm run bake -- drift",
     "format": "prettier --write src examples tests tools index.html minimal.html water.html foundry.html vite.config.ts tsconfig.json package.json",
-    "verify": "npm run test:native && npm run build && npm run test:example && npm run starter && npm run test:starter && npm run test:guide",
+    "verify": "npm run test:native && npm run build && npm run test:example && node tools/check-webgpu.mjs --if-supported && npm run starter && npm run test:starter && npm run test:guide",
     "test:example": "node tools/check-example.mjs && node tools/check-foundry.mjs",
-    "test:foundry": "node tools/check-foundry.mjs"
+    "test:foundry": "node tools/check-foundry.mjs",
+    "test:webgpu": "node tools/check-webgpu.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cormorant-garamond": "^5.3.1",
@@ -34,8 +36,12 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@shaderfrog/glsl-parser": "7.0.1",
     "@types/node": "^24.19.5",
     "@types/three": "0.187.0",
+    "@webgpu/glslang": "0.0.15",
+    "@webgpu/types": "0.1.74",
+    "naga-wasm": "31.1.0",
     "playwright": "1.66.0",
     "prettier": "3.10.2",
     "sharp": "0.35.6",
@@ -47,7 +53,7 @@
   "engines": {
     "node": ">=22.12"
   },
-  "description": "A code-first WebGL 2 game engine with baked indirect lighting, dynamic skies and a C++ light solver.",
+  "description": "A code-first WebGPU and WebGL 2 game engine with HDR rendering, baked indirect lighting, dynamic skies and a C++ light solver.",
   "repository": {
     "type": "git",
     "url": "https://github.com/iotacb/TeaEngine.git"

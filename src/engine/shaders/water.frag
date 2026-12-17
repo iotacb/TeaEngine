@@ -12,7 +12,7 @@ uniform vec3 cameraPosition,uSun,uEnergy,uSky,uHorizon,uWaterOrigin,uWaterColor;
 uniform vec2 uNearFar,uSize,uLens;
 uniform vec2 uWaterSpan;
 uniform float uWaterTime,uSwell,uClarity,uWind,uShadows,uRain,uDynamic,uWaterDepth;
-uniform float uRefraction,uCaustics;
+uniform float uRefraction,uCaustics,uCapillary;
 uniform int uMirrorIndex;
 uniform vec2 uPlanes;
 in vec3 vP;
@@ -149,7 +149,19 @@ vec3 reflection(vec2 bend,vec3 ray){
     vec2 room=clamp(.5-abs(uv-.5),vec2(0.),vec2(.045));
     uv+=clamp(bend,-room,room);
     float edge=smoothstep(.5,.53,max(abs(uv.x-.5),abs(uv.y-.5)));
+    #ifdef WEBGPU
+    // A small wave compresses a window or railing to a thin ribbon.
+    // Filter along that ribbon, preserving detail across its short axis.
+    // Bound the footprint at a fold to avoid bleeding out of the crop.
+    vec2 resolution=vec2(uMirrorIndex==0?textureSize(tMirror,0):textureSize(tPool,0));
+    vec2 dx=dFdx(uv),dy=dFdy(uv);
+    float span=max(length(dx*resolution),length(dy*resolution));
+    float keep=uCapillary>0.?min(.78,11./max(.01,span)):0.;
+    vec3 reflected=uMirrorIndex==0?textureGrad(tMirror,uv,dx*keep,dy*keep).rgb
+                                    :textureGrad(tPool,uv,dx*keep,dy*keep).rgb;
+    #else
     vec3 reflected=uMirrorIndex==0?textureLod(tMirror,uv,0.).rgb:textureLod(tPool,uv,0.).rgb;
+    #endif
     radiance=mix(unpackLight(reflected),sky,edge);
   }
   return radiance;
@@ -398,6 +410,22 @@ void main(){
   wind+=(fine.gb+.51*b.rg)*.21*smoothstep(.03,.74,vFilm.x)*(1.-film);
 #endif
 #endif
+  // Four crossing wave trains below the simulation grid. Frequencies
+  // follow gravity-capillary dispersion. As a wave becomes smaller than
+  // a pixel its slope variance broadens the solar glint instead of aliasing.
+  float variance=0.;
+  if(uCapillary>0.){
+    vec2 q=p+.074*a.rg+.028*b.gr+.026*sin(p.yx*3.9+p*2.7+t*.83);
+    vec4 kx=vec4(16.2,9.3,-22.3,38.2);
+    vec4 kz=vec4(-5.1,22.7,24.5,31.9);
+    vec4 phase=kx*q.x+kz*q.y-t*vec4(12.93,15.55,18.12,22.29);
+    vec4 pass=1.-smoothstep(vec4(.7),vec4(3.1),fwidth(phase));
+    float gain=uCapillary*(1.-film)*clamp(.91+1.6*a.g+.92*b.r,.33,1.52);
+    vec4 amplitude=gain*vec4(.047,.036,.031,.023);
+    vec4 slope=cos(phase)*pass*amplitude*inversesqrt(kx*kx+kz*kz);
+    wind+=vec2(dot(slope,kx),dot(slope,kz));
+    variance=dot(amplitude*amplitude,1.-pass*pass);
+  }
   vec2 slope=vSlope*(1.+film*2.35);
   float elevation=vP.y-uWaterOrigin.y;
 #ifdef OCEAN
@@ -566,6 +594,7 @@ void main(){
 #ifndef SURF
   highlight+=exposure*(330.-590.*rough)*min(1.,uWind);
 #endif
+  highlight/=1.+highlight*variance;
   color+=uEnergy*sun*(pow(glint,highlight)*(.00435*highlight)+pow(glint,65.)*.068);
   // Stretch bubbles into lace around gaps in the foam. Broader eddies
   // break up the edges of a wake as it spreads and loses air.
@@ -647,11 +676,22 @@ void main(){
 #endif
 #ifdef CASCADE
   fragColor=vec4(packLight(color),opacity);
+#elif defined(WEBGPU)
+  // Distinct coverage for a short, luminance-reactive surface history.
+  fragColor=vec4(packLight(color),.5);
 #else
   fragColor=vec4(packLight(color),0.);
 #endif
 #ifdef INSPECT
   vec3 diagnostic=uChannel==2?n*.5+.5:uChannel==4?vec3(sun):sqrt(color/(.37+color));
+  #if defined(WEBGPU) && !defined(CASCADE)
+  // An upward-facing water sample can illuminate a nearby rim. Keep
+  // both mask channels zero so it never traces a second specular ray.
+  vec3 unit=n/max(.00001,dot(abs(n),vec3(1.)));
+  vec2 octN=unit.z<0.?(1.-abs(unit.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),unit.xy)):unit.xy;
+  inspection=uChannel<0?vec4(octN*.5+.5,0.,0.):vec4(diagnostic,1.);
+  #else
   inspection=uChannel<0?vec4(0.):vec4(diagnostic,1.);
+  #endif
 #endif
 }

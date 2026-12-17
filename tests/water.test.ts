@@ -408,6 +408,13 @@ test('weightless bodies can coast, be caught, and drop again across fixed time s
 })
 
 test('water optics and volume limits reject invalid setups and dry launch sites', () => {
+  assert.equal(new WaterSurface(pond).projectedCaustics, 0)
+  assert.equal(new WaterSurface({ ...pond, projectedCaustics: 0.75 }).projectedCaustics, 0.75)
+  for (const projectedCaustics of [-1, 1.1, NaN])
+    assert.throws(() => new WaterSurface({ ...pond, projectedCaustics }), /optics/)
+  assert.equal(new WaterSurface(pond).capillary, 0)
+  assert.equal(new WaterSurface({ ...pond, capillary: 1.6 }).capillary, 1.6)
+  for (const capillary of [-1, 5, NaN]) assert.throws(() => new WaterSurface({ ...pond, capillary }), /optics/)
   for (const o of [{ refraction: NaN }, { caustics: -1 }, { bubbles: Infinity }, { causticReach: -1 }])
     assert.throws(() => new WaterSurface({ ...pond, ...o }), RangeError)
   const pool = new WaterSurface({ ...pond, contains: x => x < 0 })

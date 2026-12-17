@@ -5,7 +5,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
-    "types": ["vite/client", "node"],
+    "types": ["vite/client", "node", "@webgpu/types"],
     "skipLibCheck": true,
     "paths": {
       "@tea-engine/core": ["./src/engine/index.ts"],

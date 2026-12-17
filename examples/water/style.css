@@ -13,6 +13,9 @@ body {
   margin: 0;
   overscroll-behavior: none;
 }
+body.clean .tea-finishes {
+  display: none;
+}
 canvas,
 output,
 body::after {
@@ -136,6 +139,7 @@ button {
   font-size: 13px;
 }
 #reset,
+#toys,
 #night {
   padding: 0;
   width: 42px;
@@ -186,7 +190,7 @@ button[hidden],
   .title img {
     width: 36px;
   }
-  .tools button:not(#reset, #night) svg {
+  .tools button:not(#reset, #night, #toys) svg {
     display: none;
   }
   h1 {
@@ -201,6 +205,7 @@ button[hidden],
     height: 38px;
   }
   #reset,
+  #toys,
   #night {
     width: 38px;
   }
@@ -224,7 +229,15 @@ button[hidden],
     margin-bottom: 12px;
   }
 }
-@media (max-width: 680px) {
+@media (max-width: 744px) {
+  body:has(#drift-tools:not([hidden])) .tea-finishes {
+    top: max(115px, calc(env(safe-area-inset-top) + 99px));
+  }
+  #toys {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    right: calc(max(3vw, env(safe-area-inset-right)) + 88px);
+  }
   header:has(#drift-tools:not([hidden])) {
     align-items: flex-start;
   }

@@ -16,6 +16,8 @@ In the [TeaEngine checkout](https://github.com/iotacb/TeaEngine), run `npm ci` a
 | [Waterfall](#route-a-waterfall-over-rocks) · `/water.html#waterfall` | Switch **Flow** off, let the stream drain, then restart it. | A 3D stream feeding a lake, with `waterTerrain` for rock collisions |
 | [Drift](#lift-water-and-swim-through-it) · `/water.html#drift` | Enter a suspended drop, release it and dive through the bubbles. | Deformable volumes, underwater views, reflected caustics and [cloth](cloth.md) |
 
+At `/water.html?floats&materials#drift`, try the floating loungers and vinyl rings with **WASD** and drag to look. **T** or the ring button toggles the toys, **M** opens the materials and **R** restores the starting positions. This layout uses the same basin as Drift and starts with the suspended water released. Use `/water.html?materials#pool` to compare a wet deck with the outdoor waterfall. Add `webgpu` or `webgl` to the query before the hash to choose the renderer. The [surface guide](finishes.md#physical-finishes) explains wetness and glass.
+
 For a reflective floor that only needs footstep rings, use a wet material in the level. Set `wet` between 0 and 1, match the horizontal patch to a mirror height and choose `FX.water` for a continuous film or `FX.floor` for patchy wetness. Use a simulated surface when you need moving geometry, height queries, wakes or foam.
 
 ## Add a puddle to Sun Court
@@ -80,6 +82,8 @@ pool.disturb(1, 2, 1.5, 0.4, 0.3)
 
 For floating props, use `pool.heightAt(x, z)` for world Y and handle `undefined` on dry ground. Sample multiple points under a large object for tilt. Your game supplies buoyancy, swimming rules and collision.
 
+Set `capillary` from 0 to 4 in `r.water.add(...)` for small wind ripples. The default 0 preserves the original surface. Try 1.2 in a sunlit pool. Subpixel slopes widen the sun glint as the camera moves away. The visual ripples leave `heightAt`, wakes and collision unchanged.
+
 ## Lift water and swim through it
 
 Open `/water.html#drift` or press **7**. **G** lifts or releases the water. Click the suspended body to push it or drag it down and hold it just above the pool to watch the neck form. **V** takes you inside it and back to the deck. **F** dives or surfaces. Click underwater to release air. **C** moves to the curtains, where you can walk through, drag a fold or throw a ball with **E**. **N** changes the lighting. **R** resets the scene and **H** hides the controls. On touchscreens use the labeled buttons, the left thumb to move and the right to look or grab. With reduced motion enabled the pool starts level.
@@ -95,7 +99,7 @@ const deck = r.water.wetFloor({
 const basin = r.water.add({
   center: [0, 0, 0], size: [8, 12], depth: 2, resolution: 144,
   color: [0.009, 0.12, 0.19], clarity: 8, swell: 0.035,
-  refraction: 1, caustics: 1, causticReach: 9, bubbles: 1.3, spillTo: deck,
+  refraction: 1, caustics: 1, projectedCaustics: 0.75, causticReach: 9, bubbles: 1.3, spillTo: deck,
 })
 basin.aerate([1, -1.7, 2], 64, 0.25)
 const drop = basin.lift(0, 0, { radius: 1.1, submergence: 0.88, cohesion: 0.36, target: [0, 2, 0] })
@@ -123,6 +127,10 @@ The wave grid supplies water near the lift and takes it back at the landing site
 Use `checkEye()` for game logic such as muffling sound. The renderer automatically changes absorption and the view through the underside as the camera crosses a wave or enters a free volume. Keep the camera above the physical bed. The surface can refract geometry visible to the camera. It uses nearby room captures and the sky when it needs another view. Objects hidden behind other geometry can still disappear at the screen boundary.
 
 Increase `clarity` for a clear pool, reduce it for muddy water. Start with `caustics: 1` and check both the sunlit tiles and the shadows. In rectangular basins, light falls on the floor, walls and submerged props before the surface refracts the view. Swell and splash rings bend the pattern. It picks up the colour of the material and the available light, so it fades as the room darkens. Set `caustics: 0` to turn it off.
+
+Set `projectedCaustics` between 0 and 1 to blend in light projected from the live simulation. The default 0 keeps the analytic pattern. On WebGPU, the renderer traces sunlight through the height grid, swell and short ripples to the authored basin depth. It accumulates the light where rays cross, filters it over a small area and tests sun visibility at the water surface. The same field lights the tiles in a photograph, underwater and from the deck. A still exposure can reuse the field until the sun or waves change.
+
+Use this for flat-bottomed pools. The first two visible eligible rectangular basins within the lighting slots get a projection. Resolution depends on quality, basin size and depth, up to 768 texels per axis. The effect fades near the rim, vertical walls, objects above the bed, at very oblique viewing angles and in shade. Compact, WebGL 2, masked basins and oceans retain their existing lighting. On WebGPU, hybrid worlds also filter compressed reflections along the direction of the ripples when `capillary` is positive.
 
 Set `causticReach` above the highest receiving surface to allow the light to fade near the limit. The upward projection uses a soft rectangular footprint, so leave it off for irregular ponds close to another room. The renderer reserves up to four of its eight basin slots for these projections. Oceans, pools with a `contains` mask and pools beyond the slot limit use the light and depth of the visible underwater scene.
 

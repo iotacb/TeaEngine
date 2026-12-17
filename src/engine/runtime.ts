@@ -2,10 +2,16 @@ import { loadContent, type AssetReader } from './load'
 import { TeaRenderer, profiles, type Quality } from './renderer'
 import { Governor } from './governor'
 import { clamp } from './math'
+import { isWebGPU, requestWebGPUDevice, type Backend, type Output } from './device'
+import type { WebGPUDriver } from './webgpu/driver'
 
 export type Tier = Quality | 'auto'
 export interface Startup {
   world: string
+  /** Auto prefers a hardware WebGPU adapter and falls back to WebGL 2. */
+  backend?: Backend | 'auto'
+  /** Auto requests extended-range output on HDR displays only. */
+  output?: Output | 'auto'
   /** Optional lighting state, loaded in place of the default pair. */
   sky?: string
   /** Allocate the optional second render target used by the lighting inspector. */
@@ -13,6 +19,7 @@ export interface Startup {
 
   quality?: Tier
   small?: boolean
+  /** Use the encoded, 8-bit WebGL 2 compatibility path. */
   compat?: boolean
   base?: string
   read?: AssetReader
@@ -57,16 +64,8 @@ export class TeaRuntime {
   onContext?: (lost: boolean) => void
   onError?: (error: unknown) => void
   static async create(canvas: HTMLCanvasElement, options: Startup) {
-    if (
-      !canvas.getContext('webgl2', {
-        alpha: false,
-        stencil: false,
-        antialias: false,
-        powerPreference: 'high-performance',
-      })
-    ) {
-      throw Error('WebGL 2 is unavailable on this device')
-    }
+    if (options.compat && options.backend === 'webgpu') throw Error('Encoded compatibility mode requires WebGL 2')
+    const backend = options.compat ? 'webgl2' : (options.backend ?? 'auto')
     const small = options.small ?? useSmallLibrary()
     const quality = options.quality ?? 'auto'
     const content = await loadContent(
@@ -78,6 +77,34 @@ export class TeaRuntime {
       options.sky,
     )
     options.progress?.(0.88)
+    // Canvas context types are exclusive. Negotiate the adapter and
+    // device before requesting either type on the application's canvas.
+    let driver: WebGPUDriver | undefined
+    if (backend !== 'webgl2' && (navigator.gpu || backend === 'webgpu')) {
+      try {
+        const device = await requestWebGPUDevice(backend === 'auto')
+        try {
+          const { WebGPUDriver } = await import('./webgpu/driver')
+          driver = WebGPUDriver.create(canvas, device, options.output ?? 'auto', backend === 'auto')
+        } catch (error) {
+          device.destroy()
+          throw error
+        }
+      } catch (error) {
+        if (backend === 'webgpu') throw error
+        console.warn('TeaEngine is using WebGL 2.', error)
+      }
+    }
+    if (
+      !driver &&
+      !canvas.getContext('webgl2', {
+        alpha: false,
+        stencil: false,
+        antialias: false,
+        powerPreference: 'high-performance',
+      })
+    )
+      throw Error('WebGL 2 is unavailable on this device')
     const renderer = new TeaRenderer(
       canvas,
       content,
@@ -85,6 +112,7 @@ export class TeaRuntime {
       options.compat,
       small,
       options.inspectable,
+      driver,
     )
     options.progress?.(0.94)
     return new TeaRuntime(renderer, small, quality)
@@ -101,14 +129,19 @@ export class TeaRuntime {
       this.waiting = true
     })
     this.watch.observe(el)
+    if (isWebGPU(renderer.gpu)) {
+      renderer.gpu.onLoss = () => this.lost()
+      renderer.gpu.onRestore = this.restore
+      renderer.gpu.onError = this.fail
+    }
     el.addEventListener('webglcontextlost', this.lost)
     el.addEventListener('webglcontextrestored', this.restore)
     document.addEventListener('visibilitychange', this.wake)
     document.addEventListener('resume', this.wake)
     window.addEventListener('pageshow', this.wake)
   }
-  private lost = (e: Event) => {
-    e.preventDefault()
+  private lost = (e?: Event) => {
+    e?.preventDefault()
     this.suspended = true
     this.onContext?.(true)
   }
@@ -133,7 +166,7 @@ export class TeaRuntime {
   private tick = (stamp: number) => {
     if (!this.running) return
     this.frameId = requestAnimationFrame(this.tick)
-    if (this.suspended || document.hidden || this.renderer.gpu.getContext().isContextLost()) return
+    if (this.suspended || document.hidden || this.renderer.lost) return
     let dt = this.last < 0 ? 0.016 : (stamp - this.last) * 0.001
     if (this.last >= 0 && this.limit && dt < 1 / this.limit - 0.001 && !this.waiting) return
     this.last = stamp
@@ -167,10 +200,13 @@ export class TeaRuntime {
       r.draw(this.time, dt)
       this.after?.(this.time, dt)
     } catch (error) {
-      this.stop()
-      if (this.onError) this.onError(error)
-      else throw error
+      this.fail(error)
     }
+  }
+  private fail = (error: unknown) => {
+    this.stop()
+    if (this.onError) this.onError(error)
+    else throw error
   }
   start() {
     if (this.running) return

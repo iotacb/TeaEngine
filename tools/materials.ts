@@ -88,6 +88,24 @@ export async function writeSurface(
   ])
 }
 type ImageFile = string | Buffer
+type Channel = 'red' | 'green' | 'blue'
+const channelIndex = { red: 0, green: 1, blue: 2 }
+
+// Keep masks opaque and lossless. Chroma subsampling would otherwise
+// smear a metal boundary into neighbouring wetness and occlusion values.
+async function writeMasks(name: string, data: Buffer, dir: string) {
+  mkdirSync(dir, { recursive: true })
+  const image = sharp(data, { raw: { width: N, height: N, channels: 4 } })
+  await Promise.all(
+    [N, N / 2].map(size =>
+      image
+        .clone()
+        .resize(size, size)
+        .webp({ lossless: true, effort: 4 })
+        .toFile(join(dir, name + '-mask' + (size === N ? '' : '-sm') + '.webp')),
+    ),
+  )
+}
 async function pixels(source: ImageFile) {
   return sharp(source).resize(N, N, { fit: 'fill' }).toColourspace('srgb').ensureAlpha().raw().toBuffer()
 }
@@ -117,7 +135,17 @@ export type SurfaceOptions = {
   /** Independent, linear roughness, not a luminance estimate from color.
    * For packed occlusion / roughness / metallic maps select 'green'. */
   roughness?: ImageFile
-  roughnessChannel?: 'red' | 'green' | 'blue'
+  roughnessChannel?: Channel
+  /** glTF-style packed occlusion (R), roughness (G) and metalness (B).
+   * Individual maps below take precedence over their packed channels. */
+  orm?: ImageFile
+  metalness?: ImageFile
+  metalnessChannel?: Channel
+  occlusion?: ImageFile
+  occlusionChannel?: Channel
+  /** White accepts water, black leaves the material dry. */
+  wetMask?: ImageFile
+  wetMaskChannel?: Channel
   /** Source normals point up (OpenGL) by default. */
   normalY?: 'up' | 'down'
   strength?: number
@@ -132,14 +160,20 @@ export type SurfaceOptions = {
 export class Materials {
   private readonly names: string[] = []
   private readonly normals: number[] = []
+  private readonly masks: number[] = []
   private mask?: string
   constructor(readonly folder = 'public/textures') {}
   get library(): TextureLibrary {
-    return { files: [...this.names], relief: [...this.normals], weather: this.mask }
+    return {
+      files: [...this.names],
+      relief: [...this.normals],
+      weather: this.mask,
+      ...(this.masks.length ? { masks: [...this.masks] } : {}),
+    }
   }
   private validate(name: string) {
-    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || /-(sm|n)$/i.test(name))
-      throw Error('Use a simple surface name without reserved -n or -sm suffixes')
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || /-(sm|n|mask)$/i.test(name))
+      throw Error('Use a simple surface name without reserved -n, -mask or -sm suffixes')
     if (this.names.includes(name) || this.mask === name) throw Error('Duplicate texture ' + name)
   }
   async weather(seed = 0xd21a4d, name = 'weather') {
@@ -152,14 +186,20 @@ export class Materials {
     this.validate(name)
     const layer = this.names.length
     if (layer >= 256) throw Error('Maximum of 256 albedo layers')
-    if (options.height || options.normal || options.roughness) {
+    const hasRelief = !!(options.height || options.normal || options.roughness || options.orm)
+    const hasMasks = !!(options.orm || options.metalness || options.occlusion || options.wetMask)
+    if (this.normals.length + this.masks.length + Number(hasRelief) + Number(hasMasks) > 256)
+      throw Error('Maximum of 256 relief and mask layers combined')
+    if (hasRelief) {
       if (this.normals.length >= 128) throw Error('Maximum of 128 relief layers')
       this.normals.push(layer)
     }
+    if (hasMasks) this.masks.push(layer)
     this.names.push(name)
     const rgba = typeof source === 'number' ? flat(source) : await pixels(source)
     let detail: Buffer | undefined
-    if (options.height || options.normal || options.roughness) {
+    const orm = options.orm ? await pixels(options.orm) : undefined
+    if (hasRelief) {
       const elevation = options.height === true ? rgba : options.height ? await pixels(options.height) : undefined
       const heights = new Float32Array(L)
       for (let i = 0, j = 0; i < L; i++, j += 4)
@@ -174,17 +214,39 @@ export class Materials {
           detail[i + 1] = options.normalY === 'down' ? 255 - xy[i + 1] : xy[i + 1]
         }
       }
-      if (options.roughness) {
-        const channel = { red: 0, green: 1, blue: 2 }[options.roughnessChannel ?? 'red']
-        const microsurface = await pixels(options.roughness)
+      if (options.roughness || orm) {
+        const channel = options.roughness ? channelIndex[options.roughnessChannel ?? 'red'] : 1
+        const microsurface = options.roughness ? await pixels(options.roughness) : orm!
         // Keep alpha >= 1/2 so canvas premultiplication retains the normal.
         // Leave opaque alpha for the unambiguous scalar-material fallback.
         for (let i = 0; i < microsurface.length; i += 4)
           detail[i + 3] = 128 + Math.round((microsurface[i + channel] * 120) / 255)
       }
     }
-    await writeSurface(name, rgba, detail, options.quality ?? 90, this.folder)
-    return material(layer, options.tint, options.size, { albedo: average(rgba), ...options.properties })
+    let masks: Buffer | undefined
+    if (hasMasks) {
+      masks = flat(0xffffff)
+      const inputs: [ImageFile | undefined, Channel | undefined][] = [
+        [options.occlusion, options.occlusionChannel],
+        [options.wetMask, options.wetMaskChannel],
+        [options.metalness, options.metalnessChannel],
+      ]
+      for (const [target, [source, channel]] of inputs.entries()) {
+        const values = source ? await pixels(source) : target !== 1 ? orm : undefined
+        if (!values) continue
+        const src = source ? channelIndex[channel ?? 'red'] : target
+        for (let i = 0; i < values.length; i += 4) masks[i + target] = values[i + src]
+      }
+    }
+    await Promise.all([
+      writeSurface(name, rgba, detail, options.quality ?? 90, this.folder),
+      masks && writeMasks(name, masks, this.folder),
+    ])
+    return material(layer, options.tint, options.size, {
+      albedo: average(rgba),
+      metal: options.metalness || options.orm ? 1 : 0,
+      ...options.properties,
+    })
   }
 }
 

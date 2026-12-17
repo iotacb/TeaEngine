@@ -1,5 +1,5 @@
 import { preview } from 'vite'
-import { launch } from './browser.mjs'
+import { launch, watchGraphics } from './browser.mjs'
 import sharp from 'sharp'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -19,6 +19,7 @@ try {
       viewport: compact ? { width: 715, height: 463 } : { width: 1216, height: 748 },
       hasTouch: compact,
     })
+    await watchGraphics(page)
     page.on('pageerror', e => {
       issues.push(e.message)
       console.error(e.message)
@@ -89,11 +90,12 @@ try {
       compact ? 'compact' : 'desktop',
       await page.evaluate(() => ({
         calls: window.tea.stats.calls,
-        gl: window.tea.gpu.getContext().getError(),
+        backend: window.tea.backend,
+        errors: window.graphicsError(window.tea),
         size: window.tea.content.lighting.lightmap.image.height,
       })),
     )
-    assert.equal(await page.evaluate(() => window.tea.gpu.getContext().getError()), 0)
+    assert.equal(await page.evaluate(() => window.graphicsError(window.tea)), 0)
     await page.close()
   }
   assert.deepEqual(issues, [])

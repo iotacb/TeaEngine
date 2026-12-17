@@ -11,17 +11,22 @@ import {
   type Look,
   type TeaRenderer,
   type AssetReader,
+  type Startup,
 } from '../engine/index'
 import { clamp } from '../engine/math'
 import logo from '../../assets/TeaEngine-dark.svg'
 import shell from './inspector.html?raw'
 import style from './lab.css?inline'
 import { LookEditor } from './look-editor'
+import { attachFinishEditor } from './finish-editor'
+export { attachFinishEditor }
 export { readPreset } from './presets'
 
 export type Viewpoint = [x: number, y: number, z: number, pitch: number, yaw: number, flash?: boolean]
 export interface InspectorOptions {
   world: string
+  backend?: Startup['backend']
+  output?: Startup['output']
   /** One or more starting positions, specified at foot height. */
   viewpoints: Record<string, Viewpoint>
   title?: string
@@ -52,6 +57,9 @@ const layers: Record<Channel, [string, string]> = {
   ao: ['Occlusion', 'Baked contacts and screen-space occlusion darken the areas where surfaces meet.'],
   air: ['Light shafts', 'Light scattered between the camera and the first surface along each ray.'],
   depth: ['Depth', 'Logarithmic camera depth from near black to distant white.'],
+  metalness: ['Metalness', 'White marks bare conductor. Paint, stone and exposed oxides appear dark.'],
+  wetness: ['Wetness', 'Water film and local puddle coverage after masking.'],
+  clearcoat: ['Clearcoat', 'White marks the strongest clear coating over the base material.'],
 }
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const params = new URLSearchParams(location.search)
@@ -93,6 +101,8 @@ export async function inspectWorld(options: InspectorOptions) {
       base: options.base,
       read: options.read,
       inspectable: true,
+      backend: options.backend ?? (params.has('webgl') ? 'webgl2' : params.has('webgpu') ? 'webgpu' : 'auto'),
+      output: options.output ?? (params.has('hdr') ? 'hdr' : params.has('sdr') ? 'sdr' : 'auto'),
       sky: initial && Object.hasOwn(options.skies ?? {}, initial) ? initial : 'default',
       progress: q => {
         loading.textContent = 'Opening lightmaps · ' + Math.round(q * 100) + '%'
@@ -212,6 +222,9 @@ export async function inspectWorld(options: InspectorOptions) {
   const resize = () => move(r.divider)
   window.addEventListener('resize', resize)
   const editor = new LookEditor(main, r, input, move, world)
+  const surfaces = r.finishes.names.length
+    ? attachFinishEditor(r, { parent: main, open: params.has('materials') })
+    : undefined
   const save = el<HTMLButtonElement>('capture')
   input.bind(save, async () => {
     if (save.disabled) return
@@ -279,7 +292,10 @@ export async function inspectWorld(options: InspectorOptions) {
         calls +
         ' draws · ' +
         Math.round(triangles / 1000) +
-        'k tris'
+        'k tris · ' +
+        (r.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2') +
+        ' ' +
+        r.output.toUpperCase()
     }
   }
   if (params.has('inspect')) Object.assign(window, { runtime: app, tea: r, walker })
@@ -291,6 +307,7 @@ export async function inspectWorld(options: InspectorOptions) {
     dispose() {
       window.removeEventListener('resize', resize)
       editor.dispose()
+      surfaces?.dispose()
       input.dispose()
       app.dispose()
       root.remove()

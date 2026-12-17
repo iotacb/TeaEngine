@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { unzipSync } from 'fflate'
 import { preview } from 'vite'
-import { launch } from './browser.mjs'
+import { launch, watchGraphics } from './browser.mjs'
 
 mkdirSync('.work/proof', { recursive: true })
 const cwd = resolve('.work/check-starter')
@@ -54,6 +54,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
   const issues = []
   page.setDefaultTimeout(20000)
+  await watchGraphics(page)
   page.on('pageerror', e => issues.push(e.message))
   page.on('console', m => {
     if (m.type() === 'error') issues.push(m.location().url + ' ' + m.text())

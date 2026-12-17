@@ -1,4 +1,5 @@
-import type { WebGLRenderer, WebGLRenderTarget } from 'three'
+import type { WebGLRenderTarget } from 'three'
+import { deviceLost, type DrawDevice } from './device'
 
 export type StillOptions = {
   /** Requested long edge, subject to the device and pixel budget. */
@@ -19,12 +20,12 @@ export function printSize(aspect: number, compact: boolean, limit: number, edge 
 
 /** Queue the read before relinquishing the framebuffer. WebGL's origin
  * is at the lower left. Reverse the rows in place with one line of scratch. */
-export async function readStill(gpu: WebGLRenderer, target: WebGLRenderTarget) {
+export async function readStill(gpu: DrawDevice, target: WebGLRenderTarget) {
   const { width, height } = target
   const stride = width * 4
   const pixels = new Uint8Array(stride * height)
   await gpu.readRenderTargetPixelsAsync(target, 0, 0, width, height, pixels)
-  if (gpu.getContext().isContextLost()) throw Error('Context lost while developing photograph')
+  if (deviceLost(gpu)) throw Error('Context lost while developing photograph')
   const row = new Uint8Array(stride)
   for (let y = 0; y < Math.floor(height / 2); y++) {
     const a = y * stride,

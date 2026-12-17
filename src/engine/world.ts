@@ -4,6 +4,7 @@
  */
 import type { V3, V2, AABB, Collider, Region, WorldSettings } from './types'
 import { Kind } from './types'
+import type { SurfaceFinish } from './finish'
 import { add, sub, mul, dot, cross, length, norm, mix, xyz, X, Y, Z, rgb, TAU, clamp } from './math'
 
 /** Tiling counts, or a custom texture projection in the surface's local space. */
@@ -14,6 +15,8 @@ export interface Material {
   rough: number
   metal: number
   wet: number
+  /** Optional physical surface model and named runtime controls. */
+  finish?: SurfaceFinish
   fx: number
   kind: number
   /** Physical width and height occupied by one UV repeat. */

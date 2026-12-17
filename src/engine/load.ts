@@ -118,14 +118,20 @@ async function unpack(
     idx = new Uint32Array(m)
   MeshoptDecoder.decodeVertexBuffer(v, n, stride, buf.subarray(0, cut))
   MeshoptDecoder.decodeIndexBuffer(new Uint8Array(idx.buffer), m, 4, buf.subarray(cut))
-  // Deliver the packed 16-bit streams to WebGL without a float expansion.
+  // Deliver the packed 16-bit streams without a float expansion. The
+  // finish row and optional mask slice share a single four-byte stream.
   const pos = new Int16Array(n * 3),
     uv = new Int16Array(n * 2),
-    light = new Uint16Array(n * 2)
+    light = new Uint16Array(n * 2),
+    finishes = new Uint16Array(n * 2)
   const normal = new Int8Array(n * 4),
     color = new Uint8Array(n * 4),
     surface = new Uint8Array(n * 4)
   const normalSlot = meta.library.files.map((_, i) => meta.library.relief.indexOf(i))
+  const maskSlot = meta.library.files.map((_, i) => {
+    const index = meta.library.masks?.indexOf(i) ?? -1
+    return index < 0 ? 0 : meta.library.relief.length + index + 1
+  })
   const a = new Int16Array(v.buffer),
     u = new Uint16Array(v.buffer)
   for (let i = 0; i < n; i++) {
@@ -136,6 +142,10 @@ async function unpack(
       normal[i * 4 + j] = v[o + 16 + j]
     }
     normal[i * 4 + 3] = normalSlot[v[o + 23]]
+    const row = meta.finishes ? u[k + 3] : 0
+    if (row > (meta.finishes?.length ?? 0)) throw Error('Missing material finish for vertex ' + i)
+    finishes[2 * i] = row
+    finishes[2 * i + 1] = maskSlot[v[o + 23]]
     for (let j = 0; j < 2; j++) {
       uv[i * 2 + j] = a[k + 4 + j]
       light[i * 2 + j] = u[k + 6 + j]
@@ -160,6 +170,7 @@ async function unpack(
     normal: new BufferAttribute(normal, 4, true),
     pigment: new BufferAttribute(color, 4, false),
     surface: new BufferAttribute(surface, 4, false),
+    finishAttr: new BufferAttribute(finishes, 2),
   }
   const index = new BufferAttribute(idx, 1)
   return meta.chunks.map(part => {
@@ -228,9 +239,10 @@ export async function loadContent(
     tex = base + 'textures/'
   const world: WorldData = await (await request(read, dir + 'world.json')).json()
   if (world.version !== 3 || !world.transport) throw Error('Incompatible Tea scene. Please cook the level again.')
-  const { files, relief, weather: mask } = world.library
+  const { files, relief, masks = [], weather: mask } = world.library
+  if (masks.length + relief.length > 256) throw Error('Too many surface maps')
   let completed = 0
-  const done = () => progress(++completed / (files.length + relief.length + 3))
+  const done = () => progress(++completed / (files.length + relief.length + masks.length + 3))
   const loadSky = (id: string) => loadLighting(read, dir, world, id)
   const contacts = world.contactKey
     ? request(read, dir + 'contacts' + (small ? '-sm' : '') + '.tea?v=' + world.contactKey.slice(0, 16))
@@ -243,13 +255,7 @@ export async function loadContent(
       return result
     }),
     arrayMap(read, tex, [...files], small, done),
-    arrayMap(
-      read,
-      tex,
-      relief.map(i => files[i] + '-n'),
-      small,
-      done,
-    ),
+    arrayMap(read, tex, [...relief.map(i => files[i] + '-n'), ...masks.map(i => files[i] + '-mask')], small, done),
     loadSky(sky).then(result => {
       done()
       return result
@@ -263,6 +269,10 @@ export async function loadContent(
     }),
     contacts,
   ])
+  // Colour and relief need different mip filters. Keep linear mask
+  // layers after the relief slices in the same texture binding.
+  albedo.userData.albedo = true
+  normal.userData.reliefLayers = relief.length
   const weather = filtered(new DataTexture(noise.data, noise.width, noise.height), true)
   const contact = filtered(
     new DataTexture(field?.data ?? new Uint8Array([0]), field?.width ?? 1, field?.height ?? 1, RedFormat),

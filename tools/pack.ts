@@ -6,6 +6,7 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import type { Chart, World, Face } from '../src/engine/world'
 import { add, clamp, sub, cross, length, dot, norm, mul } from '../src/engine/math'
 import { FX } from '../src/engine/types'
+import { checkedFinish, maxFinishes, type SurfaceFinish } from '../src/engine/finish'
 import { validateClock } from '../src/engine/clock'
 import { rasterShelter } from './shelter'
 import {
@@ -228,6 +229,7 @@ function vertex(
   i: number,
   atlas: number,
   encoding: Quantization,
+  finish: number,
   projected?: V2,
 ) {
   const n = Array.isArray(f.n[0]) ? (f.n[i] as V3) : (f.n as V3)
@@ -246,6 +248,8 @@ function vertex(
       : (projected?.[j] ?? 0)
     data.writeUInt16LE(Math.round((65535 * lm) / atlas), o + 12 + j * 2)
   }
+  // This word was zero-filled in v3. Row zero preserves the legacy shader.
+  data.writeUInt16LE(finish, o + 6)
   data[o + 23] = m.layer
   data[o + 24] = q(m.rough)
   data[o + 25] = q(m.metal)
@@ -365,6 +369,7 @@ function reducedStream(
         const a = simple[i] * (stride / 4),
           b = simple[i + 1] * (stride / 4),
           c = simple[i + 2] * (stride / 4)
+        if (attr[a + 1] >>> 16 !== attr[b + 1] >>> 16 || attr[a + 1] >>> 16 !== attr[c + 1] >>> 16) valid = false
         for (const k of [5, 6])
           if (attr[a + k] !== attr[b + k] || attr[a + k] !== attr[c + k]) {
             valid = false
@@ -382,6 +387,9 @@ function reducedStream(
 /** Validate at compile time. Limits here match WebGL 2 minimum dimensions
  * and the fixed number of shader samplers available on mobile devices. */
 export function validateWorld(world: World, library: TextureLibrary) {
+  inspectWorld(world, library)
+}
+function inspectWorld(world: World, library: TextureLibrary) {
   for (const key of ['directional', 'hybrid'] as const) {
     const value = world.config[key]
     if (value !== undefined && typeof value !== 'boolean') throw Error('Use a boolean for ' + key)
@@ -399,6 +407,13 @@ export function validateWorld(world: World, library: TextureLibrary) {
     throw Error('Invalid texture library')
   if (new Set(library.relief).size !== library.relief.length)
     throw Error('Duplicate relief layer in texture library')
+  const masks = library.masks ?? []
+  if (
+    masks.length + library.relief.length > 256 ||
+    new Set(masks).size !== masks.length ||
+    masks.some(i => !Number.isInteger(i) || i < 0 || i >= count)
+  )
+    throw Error('Invalid surface mask layers')
   const validBox = (a: AABB) =>
     a.length === 6 && a.every(Number.isFinite) && a[0] <= a[3] && a[1] <= a[4] && a[2] <= a[5]
   const dust = world.config.dustVolumes ?? []
@@ -422,10 +437,29 @@ export function validateWorld(world: World, library: TextureLibrary) {
   for (const { name, bounds } of world.regions)
     if (!validBox(bounds)) throw Error('Invalid region bounds for ' + name)
   const materials = new Set<Face['mat']>()
+  const finishes: SurfaceFinish[] = []
+  const rows = new Map<Face['mat'], number>()
+  const byValue = new Map<string, number>(),
+    names = new Set<string>()
   for (const { mat, detail } of world.faces) {
     if (!Number.isFinite(detail) || detail < 0) throw Error('Invalid level of detail')
     if (materials.has(mat)) continue
     materials.add(mat)
+    if (mat.finish || masks.includes(mat.layer)) {
+      const finish = checkedFinish(mat.finish ?? {})
+      const key = JSON.stringify(finish)
+      let row = byValue.get(key)
+      if (!row) {
+        if (finishes.length >= maxFinishes) throw Error('Too many surface finishes')
+        if (finish.name) {
+          if (names.has(finish.name)) throw Error('Conflicting settings for finish ' + finish.name)
+          names.add(finish.name)
+        }
+        row = finishes.push(finish)
+        byValue.set(key, row)
+      }
+      rows.set(mat, row)
+    }
     if (!Number.isInteger(mat.layer) || mat.layer < 0 || mat.layer >= count)
       throw Error('Missing layer ' + mat.layer)
     if (
@@ -513,10 +547,11 @@ export function validateWorld(world: World, library: TextureLibrary) {
       if (!validBox(bounds)) throw Error('Invalid portal bounds')
     }
   }
+  return { finishes, rows }
 }
 export async function pack(world: World, name: string, library: TextureLibrary) {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw Error('Expected a simple level identifier')
-  validateWorld(world, library)
+  const { finishes, rows } = inspectWorld(world, library)
   const contactRadius = world.config.contactRadius
   await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
   const encoding = quantization(world)
@@ -536,6 +571,7 @@ export async function pack(world: World, name: string, library: TextureLibrary) 
         spaces: f.spaces,
         fx: f.mat.fx,
         wet: f.mat.wet,
+        finish: rows.get(f.mat),
         bounds: [Math.min(...xs), y - 0.02, Math.min(...zs), Math.max(...xs), y + 0.02, Math.max(...zs)],
       })
     }
@@ -567,7 +603,7 @@ export async function pack(world: World, name: string, library: TextureLibrary) 
       if (sites && projected) overlays.add(f)
       for (let i = 0; i < f.p.length; i++) {
         const o = count * stride
-        vertex(data, o, f, i, atlas, encoding, projected?.[i])
+        vertex(data, o, f, i, atlas, encoding, rows.get(f.mat) ?? 0, projected?.[i])
         const key = data.toString('latin1', o, o + stride)
         let id = unique.get(key)
         if (id === undefined) {
@@ -593,7 +629,11 @@ export async function pack(world: World, name: string, library: TextureLibrary) 
           const point = key.slice(0, 6),
             prior = seams.get(point)
           if (prior === undefined) seams.set(point, id)
-          else if (prior >= 0 && data.readBigUInt64LE(prior * stride + 20) !== data.readBigUInt64LE(o + 20))
+          else if (
+            prior >= 0 &&
+            (data.readBigUInt64LE(prior * stride + 20) !== data.readBigUInt64LE(o + 20) ||
+              data.readUInt16LE(prior * stride + 6) !== data.readUInt16LE(o + 6))
+          )
             seams.set(point, -1)
           for (let j = 0; j < 3; j++) {
             bounds[j] = Math.min(bounds[j], f.p[i][j])
@@ -651,6 +691,7 @@ export async function pack(world: World, name: string, library: TextureLibrary) 
     regions: world.regions,
     chunks,
     receivers,
+    finishes: finishes.length ? finishes : undefined,
     vertices: count,
     indices: both,
     vertexBytes: v.length,

@@ -3,6 +3,9 @@ precision highp sampler2D;
 in vec2 coord;
 uniform highp sampler2D tDepth;
 uniform sampler2D tDeveloped,tLast;
+#ifdef WEBGPU
+uniform sampler2D tVelocity;
+#endif
 uniform mat4 uReproject;
 uniform vec2 uSize,uLens,uNearFar;
 uniform float uBlend;
@@ -45,13 +48,27 @@ void main(){
     fragColor=vec4(mix(now,texelFetch(tLast,ivec2(gl_FragCoord.xy),0).rgb,uBlend),1.);
     return;
   }
-  if(developed.a<.75){
-    fragColor=vec4(now,0.);
-    return;
-  }
   vec3 point=vec3((coord*2.-1.)*uLens,-1.)*z;
   vec4 q=uReproject*vec4(point,1.);
   vec2 uv=q.xy/max(q.w,.001)*.5+.5;
+  bool actor=false,fluid=false;
+  #ifdef WEBGPU
+  if(developed.a<.75&&uFineHistory){
+    // The moving actor can be covered later by the water pass. Match
+    // its stored eye depth before using the per-fragment previous pose.
+    vec4 motion=textureLod(tVelocity,coord,0.);
+    fluid=abs(developed.a-.5)<.01;
+    actor=!fluid&&motion.z>.001&&abs(motion.w-z)<max(.001,z*.0014);
+    if(actor){
+      uv=coord+motion.xy;
+      q.w=motion.z;
+    }
+  }
+  #endif
+  if(developed.a<.75&&!actor&&!fluid){
+    fragColor=vec4(now,0.);
+    return;
+  }
   if(uBlend<.001||q.w<=.001||max(abs(uv.x-.5),abs(uv.y-.5))>.49999){
     fragColor=vec4(now,logZ);
     return;
@@ -90,7 +107,19 @@ void main(){
     confidence*=1.-.91*unstable;
     confidence*=1.-.52*smoothstep(.09,.4,abs(cubic.x-current.x)-sigma.x);
   }
-  float weight=uBlend*confidence*mix(1.,.53,moving)*step(.006,old.a);
+  #ifdef WEBGPU
+  if(uFineHistory){
+    // Bright glints and refracted images need a much shorter history
+    // than static grout. Measure relative change so HDR and dark water
+    // react on the same scale without clipping the highlights to white.
+    float swing=abs(toYCoCg(old.rgb).x-current.x);
+    float relative=max(0.,swing-.66*sigma.x)/max(.085,abs(current.x));
+    confidence*=1.-.91*smoothstep(.15,.83,relative);
+    if(fluid)confidence*=.54*(1.-smoothstep(.035,.22,swing));
+    if(actor)confidence*=1.-smoothstep(14.,55.,speed);
+  }
+  #endif
+  float weight=uBlend*confidence*mix(1.,actor?.76:.53,moving)*step(.006,old.a);
   // A changing view exposes new edges with no useful history. Reconstruct
   // a broader footprint from samples already used for the variance bounds.
   float radius=moving*(.174+.221*smoothstep(.038,.37,sigma.x));

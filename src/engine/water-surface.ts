@@ -33,8 +33,12 @@ export interface WaterOptions {
   clarity?: number
   /** Strength of the screen-space refraction. Zero leaves the view unbent. */
   refraction?: number
+  /** Short wind ripples below the simulation grid. Optical slope gain, 0 to 4. */
+  capillary?: number
   /** Concentration of existing light by waves, from 0 (off) to 4. Defaults to 1. */
   caustics?: number
+  /** Mix in caustics projected from the live wave surface. WebGPU, 0 to 1. */
+  projectedCaustics?: number
   /** Reach in metres of reflected caustics on walls and ceilings above a basin. */
   causticReach?: number
   /** Multiplier for bubbles entrained by impacts and falls. */
@@ -113,7 +117,9 @@ export class WaterSurface {
   readonly color: V3
   readonly clarity: number
   readonly refraction: number
+  readonly capillary: number
   readonly caustics: number
+  readonly projectedCaustics: number
   readonly causticReach: number
   readonly bubbles: number
   /** @internal Allocated on the first injection or active waterfall. */
@@ -191,11 +197,14 @@ export class WaterSurface {
     this.color = [...(options.color ?? [0.012, 0.17, 0.21])]
     this.clarity = positive(options.clarity ?? 2.4, 'clarity')
     this.refraction = options.refraction ?? 1
+    this.capillary = options.capillary ?? 0
     this.caustics = options.caustics ?? 1
+    this.projectedCaustics = options.projectedCaustics ?? 0
     this.causticReach = options.causticReach ?? 0
     this.bubbles = options.bubbles ?? 1
     if (
-      ![this.refraction, this.caustics, this.bubbles].every(x => x >= 0 && x <= 4) ||
+      ![this.refraction, this.capillary, this.caustics, this.bubbles].every(x => x >= 0 && x <= 4) ||
+      !(this.projectedCaustics >= 0 && this.projectedCaustics <= 1) ||
       !Number.isFinite(this.causticReach) ||
       this.causticReach < 0 ||
       (this.causticReach && this.ocean)

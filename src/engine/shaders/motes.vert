@@ -8,6 +8,9 @@ uniform vec3 cameraPosition,uSun,uAim,uTorch,uEnergy;
 uniform vec2 uSize;
 uniform float uTime,uFlash,uDust;
 out vec3 light;
+#ifdef WEBGPU
+out vec2 vPoint;
+#endif
 #if DUST_VOLUMES > 0
 uniform int uDustBase;
 uniform vec3 uDustBox[DUST_VOLUMES*2],uGrid,uGridSize;
@@ -27,7 +30,11 @@ void main(){
   // sphere, so the dust stays in the room as the observer walks.
   bool local=false;
   #if DUST_VOLUMES > 0
+    #ifdef WEBGPU
+    local=gl_InstanceID>=uDustBase;
+    #else
     local=gl_VertexID>=uDustBase;
+    #endif
   #endif
   float span=local?11.6:15.;
   float phase=position.x*183.9+position.y*72.4;
@@ -43,7 +50,14 @@ void main(){
     if(local)fade*=indoor(world);
   #endif
   float size=(.44+position.x*.57)*uSize.y*(local?.0118:.0094)/max(.97,-v.z);
+  #ifdef WEBGPU
+  // WebGPU point primitives have a fixed size. Expand each seed into
+  // a four-corner strip with the same subpixel footprint instead.
+  vPoint=vec2(gl_VertexID&1,gl_VertexID>>1);
+  gl_Position.xy+=(vPoint*2.-1.)*clamp(size,local?1.56:1.,7.)*gl_Position.w/uSize;
+  #else
   gl_PointSize=clamp(size,local?1.56:1.,7.);
+  #endif
   if(fade<.001||v.z>-.2||any(greaterThan(abs(gl_Position.xy),vec2(gl_Position.w*1.04)))){
     gl_Position=vec4(3.,3.,3.,1.);light=vec3(0.);return;
   }

@@ -15,7 +15,7 @@ export function notices(folder, fonts = false) {
   ]
   if (fonts)
     sections.push([
-      'Foundry materials',
+      'Foundry and Tidewater materials',
       'Concrete Floor 02, Wood Floor Deck and Rocky Terrain 02 by Poly Haven. CC0 1.0. https://polyhaven.com/license',
     ])
   if (fonts)

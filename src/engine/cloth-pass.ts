@@ -38,6 +38,7 @@ export class ClothPass {
     private readonly materials: Record<string, RawShaderMaterial>,
   ) {
     this.shadow = new RawShaderMaterial({
+      name: 'fabricShadow',
       glslVersion: GLSL3,
       vertexShader: vertex,
       fragmentShader: materials.shadow.fragmentShader,
@@ -70,6 +71,7 @@ export class ClothPass {
     const transparent = cloth.opacity < 1
     const make = (base: RawShaderMaterial) => {
       const m = new RawShaderMaterial({
+        name: base === this.materials.opaque ? 'fabric' : 'fabricMirror',
         glslVersion: GLSL3,
         vertexShader: vertex,
         fragmentShader: base.fragmentShader,

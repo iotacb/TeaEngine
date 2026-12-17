@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-TeaEngine is a TypeScript game engine for WebGL 2. Build a level in code, bake the indirect light on your development machine, then walk through it in a browser. Sunlight, shadows, fog, reflections, weather and moving objects update as you play.
+TeaEngine is a TypeScript game engine with native WebGPU rendering and a WebGL 2 fallback. Build a level in code, bake the indirect light on your development machine, then walk through it in a browser. Sunlight, shadows, fog, reflections, weather and moving objects update as you play.
 
 **[Play Stillwater](https://iotacb.github.io/Stillwater/)** · **[Download the starter](https://github.com/iotacb/TeaEngine/releases/latest/download/TeaEngine-starter.zip)** · [Engine reference](docs/engine.md) · [Building a game](docs/gameplay.md) · [MIT](LICENSE)
 
@@ -15,7 +15,7 @@ TeaEngine is a TypeScript game engine for WebGL 2. Build a level in code, bake t
 
 ## Try the examples
 
-Use Node.js 22.12 or newer, npm and a browser with WebGL 2. The example assets and lighting are ready to use.
+Use Node.js 22.12 or newer, npm and a browser with WebGPU or WebGL 2. Run locally or use HTTPS for WebGPU. The example assets and lighting are ready to use.
 
 ```sh
 git clone https://github.com/iotacb/TeaEngine.git
@@ -24,7 +24,9 @@ npm ci
 npm run dev
 ```
 
-Open the address printed by Vite.
+Open the address printed by Vite. Try `/water.html?materials#pool` to change the wet deck, chrome and glazing. In `/water.html?floats&materials#drift`, walk around the indoor pool and push the floating toys. **N** changes the light, **T** toggles the floating toys in Drift, **M** opens material controls and **H** hides the interface. Both variants leave the standard seven scenes available.
+
+Compare `/water.html?webgpu&sdr#pool` with `/water.html?webgl#pool` on the same display. With no flags the runtime chooses a backend and display range automatically. See [WebGPU and HDR](docs/engine.md#webgpu-and-hdr) for the controls and compatibility details.
 
 | Example | What to try | Source |
 | --- | --- | --- |
@@ -41,7 +43,7 @@ For a larger game, **[Stillwater](https://iotacb.github.io/Stillwater/)** is a f
 
 Extract the **starter ZIP** into an empty folder and run `npm ci` followed by `npm run dev` there. It includes a locked copy of the SDK, a playable level, compiled assets, documentation and instructions for coding agents. Edit `main.ts` to change the rules. Edit `level.ts` and run `npm run quick` to preview a new bake. Use `npm run relight` for the full bake.
 
-In an existing Vite project, download the **SDK tarball** from [Releases](https://github.com/iotacb/TeaEngine/releases). Install it with `npm install ./tea-engine-core-0.2.0.tgz` and add `tsx` as a development dependency. Follow [the room tutorial](docs/engine.md#1-author-a-level) to create the assets. The package is distributed through GitHub Releases.
+In an existing Vite project, download the **SDK tarball** from [Releases](https://github.com/iotacb/TeaEngine/releases). For a local 0.3.0 build, run `npm run engine` here and install the generated file with `npm install ./tea-engine-core-0.3.0.tgz` and add `tsx` as a development dependency. Follow [the room tutorial](docs/engine.md#1-author-a-level) to create the assets. The package is distributed through GitHub Releases.
 
 ### Render a scene
 
@@ -77,14 +79,14 @@ await r.setWeather('rain', 4) // Blend to rain over four seconds
 | Indirect light | Offline C++17 multi-bounce diffuse solver, directional lightmaps, contact shading and probes for moving objects |
 | Surface effects | On-screen reflection traces with planar and room fallbacks, flowing rain films, drainage and local steam with condensation |
 | Camera | Exposure triangle, centre-weighted metering, adaptation, chromatic dispersion, sensor grain and cubic temporal reconstruction |
-| Real-time rendering | Custom GLSL material shading, filtered shadows, volumetric shafts, ambient occlusion, planar water reflections, ripples, HDR, exposure and bloom |
+| Real-time rendering | WGSL and GLSL shading, wet films, brushed metal, refractive glass, hybrid reflections, HDR output, volumetric shafts, filtered shadows, exposure and bloom |
 | Interactive water | Displaced surfaces, refraction above and below water, rising bubbles, moving caustics, suspended volumes, surf, bow waves, foam, masked puddles and volumetric waterfalls |
 | Cloth | Pinned and pleated fabric, two-sided picking, wind, gravity, player capsules, actor boxes and custom moving contacts |
 | Environment | Blended skies, adjustable day length, clear skies, clouds, rain, thunderstorms and shelter |
 | Gameplay | First-person movement, keyboard, mouse and touch input, actors, browser audio and photography |
 | Inspection | Render passes, side-by-side comparison and exportable look presets in the starter |
 
-TeaEngine works best in spaces with fixed architecture and moving props. Three.js supplies cameras, scene objects and GPU infrastructure. The browser samples precomputed indirect light. Moving a prop changes its direct shadow but does not recompute bounced light. Meridian reuses one bake across the day. Author multiple skies to change the baked lighting through the cycle.
+TeaEngine works best in spaces with fixed architecture and moving props. Three.js supplies cameras and scene objects. TeaEngine submits native WebGPU commands or uses Three.js for WebGL 2. The browser samples precomputed indirect light. Moving props cast dynamic shadows. Hybrid worlds on WebGPU can add a local screen-space bounce from moving surfaces. The distant indirect lighting stays baked. Meridian reuses one bake across the day. Author multiple skies to change the baked lighting through the cycle.
 
 ## Build and test the engine
 
@@ -94,11 +96,13 @@ TeaEngine works best in spaces with fixed architecture and moving props. Three.j
 | `npm run engine` | Create the installable SDK under `release/` |
 | `npm run starter` | Build the SDK, bake Sun Court and create `release/TeaEngine-starter.zip` |
 | `npm run relight` | Repack Meridian and replace its checked-in lighting |
-| `npm run relight:water` | Rebuild Tidewater's outdoor geometry and lighting. Runtime water edits need no bake. |
-| `npm run relight:drift` | Rebuild the bathhouse, its probes, daylight and night lighting. The included bake uses 256 samples and five bounces. |
+| `npm run textures:water` | Regenerate both resolutions of the pool materials using the included Foundry scans. |
+| `npm run relight:water` | Rebuild Tidewater's outdoor geometry and lighting. The included bake uses 256 samples and five bounces. |
+| `npm run relight:drift` | Rebuild the bathhouse, its probes, daylight and night lighting. The included bake uses 384 samples and five bounces. |
 | `npm run relight:foundry` | Rebuild the workshop. The first run downloads three CC0 material sets from Poly Haven. |
 | `npm run test:native` | Compile the solver and run unit and light transport tests |
-| `npm run verify` | Run the native tests, build, exercise the examples and test the extracted starter and guide code in Chromium |
+| `npm run test:webgpu` | After building, require a WebGPU adapter and check the pool against WebGL 2, test recovery, output range, material editing, mipmaps, projected light and actor motion. |
+| `npm run verify` | Run native tests, build, exercise the examples and test the extracted starter and guide code in Chromium. Includes WebGPU checks when an adapter is available. |
 
 Building new lighting requires a C++17 toolchain. Install Visual Studio Build Tools with C++ on Windows, or provide `c++` or `CXX` for a GCC-compatible compiler. For browser tests, run `npx playwright install chromium` or set `CHROME_PATH`. Players only need a browser.
 
@@ -106,7 +110,8 @@ Building new lighting requires a C++17 toolchain. Install Visual Studio Build To
 
 - [Game development playbook](docs/gameplay.md) covers project structure, objectives, assets, controls, performance and deployment.
 - [Engine reference](docs/engine.md) walks through an authored room, the compiler, renderer, inspector and APIs.
-- [Surfaces and light](docs/finishes.md) describes the Foundry example and the 0.2 rendering features.
+- [Working on the renderer](docs/renderer.md) explains the WebGPU and WebGL 2 frame graph, shader builds and graphics tests.
+- [Surfaces and light](docs/finishes.md) covers scanned maps, material controls, reflections, moisture and the camera.
 - [Interactive water](docs/water.md) adds a puddle to Sun Court and covers pools, diving, suspended water, waterfalls, boat wakes and breaking waves.
 - [Interactive cloth](docs/cloth.md) covers hanging a curtain, moving collisions, grabbing a fold and resetting the cloth. Run `npm run starter` for a ZIP with both guides and the matching SDK.
 - [Relay](docs/relay.md) adds a mission, a reset and automated tests to the starter.

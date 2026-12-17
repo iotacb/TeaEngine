@@ -4,13 +4,14 @@ import { readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { preview } from 'vite'
-import { launch } from './browser.mjs'
+import { launch, watchGraphics } from './browser.mjs'
 import sharp from 'sharp'
 import assert from 'node:assert/strict'
 const project = resolve('.work/check-starter')
 const cwd = join(project, 'guide')
 mkdirSync(cwd, { recursive: true })
 const guide = readFileSync(join(project, 'node_modules/@tea-engine/core/README.md'), 'utf8')
+const finishes = readFileSync(join(project, 'docs/finishes.md'), 'utf8')
 const blocks = [...guide.matchAll(/^```(ts|html)\r?\n([\s\S]*?)^```/gm)]
 assert.deepEqual(
   blocks.map(b => b[1]),
@@ -48,9 +49,10 @@ const browser = await launch()
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   const issues = []
+  await watchGraphics(page)
   page.on('pageerror', err => issues.push(err.message))
   page.on('console', m => {
-    if (/WebGL|shader error/i.test(m.text()) && m.type() === 'error') issues.push(m.text())
+    if (/WebGL|WebGPU|shader error/i.test(m.text()) && m.type() === 'error') issues.push(m.text())
   })
   await page.goto(server.resolvedUrls.local[0])
   await page.waitForFunction(() => document.querySelector('canvas').width > 1000)
@@ -64,11 +66,51 @@ try {
   const optional = guide.match(/^```js\r?\n([\s\S]*?)^```/m)
   assert.ok(optional)
   const props = optional[1].trim()
-  writeFileSync(join(cwd, 'room.ts'), blocks[0][2].replace('new World({', 'new World({\n' + props + ','))
+  const custom = finishes.match(/^```glsl\r?\n([\s\S]*?)^```/m)
+  assert.ok(custom)
+  const duskRoom = blocks[0][2].replace('new World({', 'new World({\n' + props + ',')
+  writeFileSync(join(cwd, 'room.ts'), duskRoom)
   writeFileSync(
     join(cwd, 'main.ts'),
-    blocks[2][2] +
+    blocks[2][2].replace(
+      "backend: 'auto'",
+      "backend: location.search === '?custom' ? 'webgl2' : 'auto', inspectable: location.search === '?custom'",
+    ) +
       `
+    import { BoxGeometry, LineSegments, Mesh, Points, ShaderMaterial } from 'three'
+    import { isWebGPU } from '@tea-engine/core'
+    if (location.search === '?custom') {
+      const gpu = r.gpu
+      if (isWebGPU(gpu)) throw Error('The custom shader requested WebGL 2')
+      // A pane crossing a pool should be submitted on both sides of
+      // the surface. Other primitives should render exactly once.
+      r.water.remove(puddle)
+      r.water.add({ center: [0, 0.3, 1], size: [3, 2], depth: 0.3, resolution: 32 })
+      const pane = r.actors.spawn('pane')
+      pane.position.set(0, 0.9, 1)
+      const geometry = new BoxGeometry()
+      const shader = new ShaderMaterial({
+        vertexShader: 'void main() { gl_PointSize = 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+        fragmentShader: ${JSON.stringify(custom[1])},
+      })
+      r.divider = 0
+      r.camera.layers.enable(1)
+      const effects = [new Mesh(geometry, shader), new Points(geometry, shader.clone()), new LineSegments(geometry, shader.clone())]
+      for (const effect of effects) {
+        effect.position.set(0, 1.65, 2)
+        effect.layers.set(1)
+        r.scene.add(effect)
+      }
+      const hits = [0, 0, 0, 0]
+      ;[...effects, pane.children[0]].forEach((object, i) => {
+        object.onAfterRender = (_, __, camera) => { if (camera === r.camera) hits[i]++ }
+      })
+      app.after = () => {
+        document.body.dataset.custom = String(gpu.getContext().getError())
+        document.body.dataset.draws = hits.join(',')
+        hits.fill(0)
+      }
+    }
     await r.setSky('dusk')
     document.body.dataset.sky = r.sky
   `,
@@ -82,9 +124,40 @@ try {
   assert.ok((await sharp(dusk).stats()).channels[1].stdev > 10)
   assert.ok(!frame.equals(dusk))
   console.log('Optional guide lighting compiles and switches to dusk.')
+  // Adding a glass model also changes the contact mesh. Re-bake the
+  // fixture separately from the executable guide and its single-sky test.
+  writeFileSync(
+    join(cwd, 'room.ts'),
+    duskRoom.replace(
+      'await pack(level',
+      `
+      import { Kind } from '@tea-engine/core/author'
+      level.model('pane', () => level.box(
+        { ...stucco, kind: Kind.glass, finish: { transmission: 1 } }, [0, 0, 0], [1, 2, 0.02]
+      ))
+      await pack(level`,
+    ),
+  )
+  build('build')
+  await page.goto(server.resolvedUrls.local[0] + '?custom')
+  await page.waitForSelector('body[data-custom][data-sky="dusk"]')
+  assert.equal(await page.getAttribute('body', 'data-custom'), '0')
+  assert.equal(await page.getAttribute('body', 'data-draws'), '1,1,1,2')
+  assert.deepEqual(issues, [])
+  console.log('Custom meshes, points and lines wrote both WebGL 2 attachments once across the split glass pass.')
   await page.goto(server.resolvedUrls.local[0] + 'lab.html?inspect')
   await page.waitForSelector('#pass')
   assert.equal(await page.evaluate(() => window.tea.actors.count), 1)
+  const materials = await page.evaluate(() => {
+    const { finishes } = window.tea
+    const saved = finishes.get('Slate')
+    finishes.set('Slate', { wetness: 0.91 })
+    const applied = finishes.get('Slate').wetness
+    finishes.reset('Slate')
+    return [finishes.names.sort(), applied, finishes.get('Slate').wetness, saved.wetness]
+  })
+  assert.deepEqual(materials, [['Gold', 'Slate'], 0.91, 0.12, 0.12])
+  assert.equal(await page.locator('.tea-finishes').count(), 1)
   await page.selectOption('#sky', 'dusk')
   await page.waitForFunction(() => window.tea.sky === 'dusk')
   await page.click('#adjust')
@@ -133,6 +206,15 @@ try {
   const panels = [...cloth.matchAll(/^```ts\r?\n([\s\S]*?)^```/gm)].map(match => match[1])
   assert.equal(panels.length, 4)
   writeFileSync(join(relay, 'cloth.ts'), panels.join('\n'))
+  const materialsCode = [...finishes.matchAll(/^```ts\r?\n([\s\S]*?)^```/gm)].map(match => match[1])
+  assert.equal(materialsCode.length, 7)
+  writeFileSync(
+    join(relay, 'surfaces.ts'),
+    "import type { TeaRenderer } from '@tea-engine/core'\n" +
+      "import type { World } from '@tea-engine/core/author'\n" +
+      'declare const r: TeaRenderer, w: World\n' +
+      materialsCode.join('\n'),
+  )
   const starter = readFileSync(join(project, 'main.ts'), 'utf8')
   assert.ok(starter.includes('player.update(dt, command)') && starter.includes('runtime.start()'))
   writeFileSync(
@@ -181,6 +263,7 @@ try {
   })
   try {
     const game = await browser.newPage({ hasTouch: true, viewport: { width: 844, height: 390 } })
+    await watchGraphics(game)
     game.on('pageerror', e => issues.push(e.message))
     game.on('response', res => {
       if (!res.ok() && res.status() >= 400) issues.push(res.url())
@@ -262,7 +345,7 @@ try {
       restoreGravity()
       basin.prime(1.6)
       r.draw(window.runtime.time, 0)
-      const state = [deck.elevationAt(4.5, 0), deck.litres > 0, basin.volumes.length, r.gpu.getContext().getError()]
+      const state = [deck.elevationAt(4.5, 0), deck.litres > 0, basin.volumes.length, window.graphicsError(r)]
       r.water.remove(basin)
       r.water.wetFloor()
       return state
@@ -273,7 +356,7 @@ try {
         const { renderer: r } = window.runtime
         window.curtain.remove()
         r.water.clear()
-        return [r.cloth.sheets.size, [...r.water.surfaces][0].volumes.length, r.gpu.getContext().getError()]
+        return [r.cloth.sheets.size, [...r.water.surfaces][0].volumes.length, window.graphicsError(r)]
       }),
       [0, 0, 0],
     )

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { build } from 'vite'
 import ts from 'typescript'
+import { wgslPlugin } from './wgsl.mjs'
 
 const root = JSON.parse(readFileSync('package.json', 'utf8'))
 const project = resolve('.work/sdk')
@@ -17,9 +18,10 @@ const entries = {
   compiler: 'tools/compiler.ts',
   inspector: 'src/lab/inspector.ts',
 }
-const runtime = ['three', 'meshoptimizer', 'fflate', 'sharp', '@types/three', '@types/node']
+const runtime = ['three', 'meshoptimizer', 'fflate', 'sharp', '@types/three', '@types/node', '@webgpu/types']
 const deps = { ...root.dependencies, ...root.devDependencies }
 await build({
+  plugins: [wgslPlugin()],
   configFile: false,
   publicDir: false,
   build: {
@@ -75,7 +77,7 @@ const manifest = {
   repository: root.repository,
   type: 'module',
   private: true,
-  description: 'WebGL 2 lighting, world authoring and first-person gameplay for the browser',
+  description: 'WebGPU and WebGL 2 lighting, world authoring and first-person gameplay for the browser',
   exports: api,
   bin: { 'tea-bake': './native/bake.mjs' },
   files: ['lib', 'native', 'types', 'README.md', ...guides],

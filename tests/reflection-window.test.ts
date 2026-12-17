@@ -10,6 +10,23 @@ function patch(x: number, z: number, width: number, depth: number, y = 0) {
     new Vector3(x + width / 2, y + 0.023, z + depth / 2),
   )
 }
+test('a changing reflection budget has stable allocation thresholds and a conservative fallback', () => {
+  const window = new ReflectionWindow()
+  assert.equal(window.scale(0.68), 1)
+  function scale(area: number, previous = 1) {
+    window.reset()
+    window.add(new Box3(new Vector3(-1, -1, 0), new Vector3(1, -1 + 2 * area, 0.3)), new Matrix4())
+    return window.scale(previous)
+  }
+  assert.equal(scale(0.02), 0.68)
+  assert.equal(scale(0.06, 0.68), 0.68)
+  assert.equal(scale(0.12, 0.68), 0.86)
+  assert.equal(scale(0.19, 0.86), 0.86)
+  assert.equal(scale(0.19), 1)
+  assert.equal(scale(0.8), 1.16)
+  assert.equal(scale(0.5, 1.16), 1.16)
+  assert.equal(scale(0.39, 1.16), 1)
+})
 test('a reflection window excludes unseen pixels and preserves the full projection', () => {
   const window = new ReflectionWindow()
   const vp = new Matrix4()

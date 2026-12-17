@@ -82,6 +82,10 @@ void main() {
     // cascade coverage builds up. Moving solids and lakes start at zero.
     float stable=textureLod(tScene,coord,0.).a;
     float cover=smoothstep(.0,.25,stable)*(1.-smoothstep(.25,1.,stable));
+    #ifdef WEBGPU
+    // The main water surface reserves half coverage for reactive AA.
+    if(abs(stable-.5)<.004)cover=0.;
+    #endif
     ao=mix(ao,1.,cover);
   }
   float len=min(46.,length(v));

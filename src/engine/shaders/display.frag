@@ -5,6 +5,7 @@ uniform sampler2D tResolved;
 uniform vec2 uSize;
 uniform vec4 uSensor;
 uniform float uTime,uGrain,uVignette;
+uniform float uHeadroom;
 #ifdef INSPECT
 uniform float uDivider;
 #endif
@@ -32,7 +33,19 @@ void main(){
   vec3 e=texture(tResolved,uv+vec2(0.,d.y)).rgb;
   vec3 f=texture(tResolved,uv-vec2(0.,d.y)).rgb;
   vec3 detail=c-(a+b+e+f)*.25;
+  #ifdef WEBGPU
+  // Sharpen low-contrast textures while avoiding halos across a bright
+  // window frame. Use a single gain for all three colour channels.
+  vec3 lo=min(c,min(min(a,b),min(e,f)));
+  vec3 hi=max(c,max(max(a,b),max(e,f)));
+  vec3 luma=vec3(.2126,.7152,.0722);
+  float contrast=dot(hi-lo,luma)/max(.09,dot(hi,luma));
+  float gain=mix(.73,.18,smoothstep(.18,.93,contrast));
+  vec3 cap=min(.37*(hi-lo)+.002,vec3(.054));
+  c+=clamp(detail*gain,-cap,cap);
+  #else
   c+=clamp(detail*.59,vec3(-.043),vec3(.045));
+  #endif
   float vig=1.-uVignette*(.062*r2+.235*smoothstep(1.20,1.96,r2));
   c*=max(.05,vig);
   vec2 q=abs(s)-vec2(.936,.905);
@@ -40,5 +53,15 @@ void main(){
   c*=1.-edge*uVignette;
   float signal=clamp(dot(c,vec3(.2126,.7152,.0722)),0.,1.);
   c+=filmGrain(uTime)*(uGrain+uSensor.z*sqrt(.08+signal)*(1.-signal));
+  c=clamp(c,0.,pow(uHeadroom,1./2.2));
+  #ifdef WEBGPU
+  // The lens and history work in Tea's graded gamma space. Match the
+  // extended sRGB transfer curve above diffuse white so the headroom
+  // control bounds actual linear radiance. Leave the SDR grade intact.
+  if(uHeadroom>1.){
+    vec3 extended=1.055*pow(max(c,vec3(1.)),vec3(2.2/2.4))-.055;
+    c=mix(c,extended,greaterThan(c,vec3(1.)));
+  }
+  #endif
   fragColor=vec4(c,1.);
 }

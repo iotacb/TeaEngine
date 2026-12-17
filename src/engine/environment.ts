@@ -1,4 +1,5 @@
-import { Vector2, Vector3, Vector4, type WebGLRenderer } from 'three'
+import { Vector2, Vector3, Vector4 } from 'three'
+import { isWebGPU, type DrawDevice } from './device'
 import { DayClock, daylight, duration, ease, wrapHour } from './clock'
 import { isWeather, WeatherSystem, type Weather } from './weather'
 import { disposeLight, SkyAtlas } from './sky-atlas'
@@ -65,13 +66,16 @@ export class Environment {
   revision = 0
   constructor(
     private readonly content: Content,
-    gpu: WebGLRenderer,
+    gpu: DrawDevice,
   ) {
     this.config = content.world.config
     this.clock = new DayClock(this.config, content.lighting.id)
-    const gl = gpu.getContext() as WebGL2RenderingContext
     this.max2D = gpu.capabilities.maxTextureSize
-    this.max3D = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)
+    if (isWebGPU(gpu)) this.max3D = gpu.device.limits.maxTextureDimension3D
+    else {
+      const gl = gpu.getContext() as WebGL2RenderingContext
+      this.max3D = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)
+    }
     this.update()
   }
   get lighting() {

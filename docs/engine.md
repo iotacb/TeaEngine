@@ -1,14 +1,14 @@
 # TeaEngine · building a game
 
-TeaEngine is a small, code-first WebGL 2 engine for dense, mostly static environments with moving props. It combines lighting computed on a development machine with a custom renderer, a first-person controller and browser audio. The starter contains a complete level and game. Edit `level.ts` to change the space and `main.ts` to change what the player can do.
+TeaEngine is a code-first WebGPU and WebGL 2 engine for dense, mostly static environments with moving props. It combines lighting computed on a development machine with a custom renderer, a first-person controller and browser audio. The starter contains a complete level and game. Edit `level.ts` to change the space and `main.ts` to change what the player can do.
 
 Read the [game development playbook](gameplay.md) for the full path from the starter to a release. [Relay](relay.md) turns Sun Court into a new game with a testable objective. This guide is the technical reference and includes a separate from-scratch scene.
 
-[Surfaces and light](finishes.md) covers the 0.2 renderer, the Foundry example, new authoring functions and migration. Existing version 3 scene meshes continue to load.
+[Surfaces and light](finishes.md) covers the 0.3 renderer, the Foundry example, new authoring functions and migration. Existing version 3 scene meshes continue to load.
 
 ## Install
 
-Use Node 22.12 or newer and an ESM project. A game built from the starter only needs `npm ci` and `npm run dev`. It includes a lockfile, a vendored copy of TeaEngine and a compiled level. In an existing Vite project install the local package with `npm install ./tea-engine-core-0.2.0.tgz` and install `tsx` for offline TypeScript scripts.
+Use Node 22.12 or newer and an ESM project. A game built from the starter only needs `npm ci` and `npm run dev`. It includes a lockfile, a vendored copy of TeaEngine and a compiled level. In an existing Vite project install the local package with `npm install ./tea-engine-core-0.3.0.tgz` and install `tsx` for offline TypeScript scripts.
 
 | Import | Runs in | Purpose |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Use Node 22.12 or newer and an ESM project. A game built from the starter only n
 | `@tea-engine/core/compiler` | Node | Texture generation, validation, mesh packing and bake input |
 | `tea-bake` | npm script or `npx` | Compile and run the offline C++17 light transport solver |
 
-Separate Node and browser entry points keep Sharp, the mesh encoder and native tools out of the web bundle. The runtime uses Three.js for scene objects, transformations, cameras, GPU buffers, textures and draw submission. Meshoptimizer supplies the mesh codec and offline simplification.
+Separate Node and browser entry points keep Sharp, the mesh encoder and native tools out of the web bundle. Both renderers use Three.js for scene objects, transforms and cameras. TeaEngine manages native WebGPU resources and command submission. The WebGL 2 path uses the Three.js renderer. The SDK ships compiled WGSL. A game needs no shader compiler or special Vite plugin. Meshoptimizer supplies the mesh codec and offline simplification.
 
 ## 1. Author a level
 
@@ -34,10 +34,13 @@ const stucco = await assets.add('stucco', 0xe9d2a4, {
   properties: { density: 12, fx: FX.wall }
 })
 const slate = await assets.add('slate', 0x597581, {
-  properties: { density: 12, wet: 0.85, fx: FX.floor }
+  properties: {
+    density: 12, wet: 0.85, fx: FX.floor,
+    finish: { name: 'Slate', wetness: 0.12, puddles: 0.35, wetRoughness: 0.1 }
+  }
 })
 const gold = await assets.add('gilt', 0xf7c267, {
-  properties: { rough: 0.27, metal: 0.84 }
+  properties: { rough: 0.27, metal: 0.84, finish: { name: 'Gold', anisotropy: 0.38 } }
 })
 
 const level = new World({
@@ -114,8 +117,12 @@ Use this browser entry in `main.ts`. Zero yaw faces negative Z. Walker coordinat
 import { TeaRuntime, CollisionMap, Walker, ExplorerInput } from '@tea-engine/core'
 
 const canvas = document.querySelector('canvas')!
-const app = await TeaRuntime.create(canvas, { world: 'atrium', quality: 'auto' })
+const app = await TeaRuntime.create(canvas, {
+  world: 'atrium', quality: 'auto', backend: 'auto', output: 'auto'
+})
 const r = app.renderer
+r.hdrHeadroom = 4
+r.finishes.set('Slate', { wetness: 0.24 })
 const player = new Walker(new CollisionMap(r.content.world.colliders), {
   x: 0, y: 0, z: 4, pitch: 0, yaw: 0
 })
@@ -144,6 +151,22 @@ app.start()
 ```
 
 The starter builds on this pattern by locating authored regions, checking the player’s distance to them, playing three different notes and updating lights and a score. The project includes a second scene called Meridian with a moving brass armillary and switchable lighting.
+
+### WebGPU and HDR
+
+Use `TeaRuntime.create` on an unused canvas. The default `backend: 'auto'` tries a hardware WebGPU adapter on localhost or HTTPS and falls back to WebGL 2 when device negotiation fails. `backend: 'webgpu'` requires WebGPU and reports a startup error if it cannot be obtained. `backend: 'webgl2'` explicitly selects the original backend. `compat: true` selects its encoded 8-bit path and is incompatible with a forced WebGPU request. The synchronous `new TeaRenderer(canvas, content, quality)` constructor still starts with WebGL 2.
+
+| Choice | Presentation |
+| --- | --- |
+| `output: 'auto'` | Follow the display's dynamic range, including changes while the game is running. |
+| `output: 'sdr'` | Present an ordinary SDR image on either renderer. |
+| `output: 'hdr'` | Request a WebGPU canvas with `rgba16float` and extended tone mapping, even on an SDR screen. Fall back to SDR if the browser lacks this configuration. |
+
+Read `r.backend` and `r.output` for the selected modes. An extended canvas still needs an HDR display and OS support to show highlights above white. `r.hdrHeadroom` sets the peak relative to SDR white, from 1 to 8, default 4. Exposure and bloom operate before presentation. `renderStill()`, the photo archive and downloads retain SDR output so existing photo tools keep working.
+
+Use `r.lost` to check availability. The runtime pauses on loss, requests a replacement WebGPU device and rebuilds resources from CPU data. Handle `app.onContext(lost)` to suspend and resume gameplay. Set `app.onError` to show a recovery screen when restoration fails. A canvas keeps its original context type. Create a fresh canvas to switch renderers after startup.
+
+Existing version 3 levels load without recooking. For games that add their own Three.js shaders or issue raw WebGL calls, choose `backend: 'webgl2'`. The native pipeline supports the engine's built-in passes. In TypeScript, import `isWebGPU` from `@tea-engine/core` and narrow `r.gpu` before using backend-specific calls. For example, `if (isWebGPU(r.gpu)) await r.gpu.device.queue.onSubmittedWorkDone()` waits for native submission during a test. Avoid waiting on the GPU in the game loop.
 
 ## 3. Geometry and materials
 
@@ -174,6 +197,8 @@ The optional `SurfaceUV` mapping for a grid or drape takes either a pair of repe
 
 Set `kind` to `Kind.solid`, `Kind.cutout`, `Kind.decal` or `Kind.glass`. Use `FX.base` for a neutral surface. `FX.wall`, `tile`, `ground`, `iron`, `enamel`, `fabric`, `leaf`, `canopy`, `pane` and `glow` choose more specific responses. `FX.canopy` uses the cutout path for wind. Use `FX.floor` or `FX.pool` for intermittent puddles and `FX.water` for continuous water. Match a horizontal patch to a height in `mirrors` and set `wet` between zero and one.
 
+Add `properties.finish` to opt into physical materials. A name shares edits across matching faces and actors. Use `r.finishes.get('Slate')`, `set('Slate', { puddles: 0.65 })` or `reset('Slate')` in the room above. See [Surfaces and light](finishes.md) for all controls, packed textures and working examples.
+
 For a window, specify `{ kind: Kind.glass, fx: FX.pane, rect: [0, 0, 1, 1], trace: false }` and a lightly tinted texture. The pane shader mixes transmission with a Fresnel-weighted room capture, surface streaks and a sun highlight. Leave an actual opening in the opaque wall for light to pass through.
 
 Set `density` in lightmap texels per metre on large rectangular surfaces. Start at 6–12 for walls and floors. Tiny patches, curved meshes, materials at zero density and movable models use probes. Set `trace: false` on detail that should not block indirect paths. Only solid, traceable static faces enter the solver. Thin foliage can still cast direct shadows. Saturation in the baked field starts at four linear units per channel.
@@ -196,9 +221,9 @@ After changing geometry, cook the world again. The normal bake refreshes contact
 - Room captures use box-projected cubemaps. The renderer refreshes one room at a time during changes in light and refreshes the set when a transition ends. Use up to three volumes. Put each center away from walls. Up to two horizontal planar reflections update as the camera or reflected models move. The mirror pass projects the visible receivers to restrict its viewport, uses the reduced mesh and avoids recursive reflections. For room culling, a ray can pass through a doorway on its way to the water and through another doorway after the bounce. Author each physical opening once. A stationary view can reuse the previous reflection.
 - Add `dustVolumes` to the world settings for denser airborne dust inside buildings. Supply up to eight boxes as `[minX, minY, minZ, maxX, maxY, maxZ]` in metres. The extra particles fade at the edges, drift in world space and catch sunlight, indirect light and the flashlight. Overlapping boxes do not double their density. Compact uses fewer particles in the same draw. Set `r.look.dust` to zero to skip it.
 - `r.setLight(slot, light)` changes one of eight unshadowed local emitters. For example, `r.setLight(0, { position: [1, 2, 0], color: [3, 1.4, 0.4], range: 4 })`. Pass `null` to remove it. `r.flash` controls the camera-mounted light with its own shadow map. Moving actors cast into a separate sun map. Dynamic lights and actors do not contribute new diffuse bounces.
-- The shader computes GGX specular, tangent-space detail, material wear, screen-space ambient occlusion and ray-marched scattering. A linear half-float scene buffer is preferred. The fallback uses a bounded encoding in RGBA8. Exposure adaptation, bloom, lens effects, tone mapping and output encoding feed an ordinary SDR canvas. Internal HDR does not require a hardware HDR display.
+- The shader computes GGX specular, tangent-space detail, material wear, screen-space ambient occlusion and ray-marched scattering. WebGPU keeps scene radiance and temporal color in half-float buffers. WebGL 2 can use half-float lighting or a bounded encoding in RGBA8. The [presentation mode](#webgpu-and-hdr) is independent of internal lighting precision.
 - `r.look` exposes exposure, indirect light, shafts, shadow strength and softness, density, AO, water, wind, dust, contrast, grain, flare, vignette and bloom. Set `inspectable: true` only for diagnostics, then set `r.channel` and `r.divider` between 0 and 1 to compare the selected channel to the final image. The exported `channels` lists valid names.
-- With `visibility` enabled, assign each space one unique positive bit and one or more bounds. A portal supplies two space bits and the bounds of the opening. Use the same bits for geometry inside `space()`. Doors, broken windows and roof openings all count. Missing portals can hide objects that should be visible. The compiler stores full and reduced indices in a shared mesh. The renderer combines adjacent visible ranges and submits the remaining ranges together on drivers supporting `WEBGL_multi_draw`. It falls back to indexed draws on other drivers. Compact and Balanced switch to reduced indices for distant geometry. High and Ultra retain the full mesh for the main view.
+- With `visibility` enabled, assign each space one unique positive bit and one or more bounds. A portal supplies two space bits and the bounds of the opening. Use the same bits for geometry inside `space()`. Doors, broken windows and roof openings all count. Missing portals can hide objects that should be visible. The compiler stores full and reduced indices in a shared mesh. The renderer combines adjacent visible ranges and submits the remaining ranges together on WebGL drivers supporting `WEBGL_multi_draw`. WebGPU encodes indexed draws for the visible ranges and instances repeated opaque model parts. Each instance retains its own transform and motion history. Compact and Balanced switch to reduced indices for distant geometry. High and Ultra retain the full mesh for the main view.
 - For a draft use `npx tea-bake atrium --quick` with six samples and two bounces. The normal bake uses 96 samples and four bounces. Set `SAMPLES`, `BOUNCES` and `THREADS` to tune quality and CPU use. At high sample counts the level build is intentionally much slower than starting the game.
 
 ### Alternate lighting and static lamps
@@ -313,6 +338,7 @@ await inspectWorld({
 
 Each viewpoint lists the player's X, Y and Z at foot level, pitch, yaw and an optional flashlight flag. The optional `setup` callback runs once and can return a function of elapsed time and delta time. The page discovers baked lighting states from the level. Use `skies` to give them readable labels, `look` to supply a starting preset, and `base` or `read` for alternative asset locations. The result exposes `runtime`, `input`, `walker` and `dispose()`.
 
+- Named finishes appear in the Materials panel. Use `?materials` to open it. Compare wetness, metalness and clearcoat with the corresponding inspector channels. The inspector accepts the same `backend` and `output` options as the runtime.
 - Drag the divider to compare a render pass against the final image. **B** hides or restores the split. **F** toggles the flashlight. **L** cycles lighting states. The camera button saves the visible render without interface elements.
 - Select **Day cycle** under **Time of day** for a one-minute day. Select a named sky to hold it. **K** changes the weather. **Adjust look → Environment → Weather** provides the same choices. The preview weather and clock are independent of saved look presets.
 - Choose **Adjust look** or press **T**. The first tab adjusts exposure, eye adaptation, contrast, bounce light, occlusion and sun shadow strength and softness. The other tabs control atmosphere, wet reflections, vegetation, dust and photographic effects. **Original** or **O** temporarily restores the starting settings. Closing the panel keeps edits for this session and restores the previous split.
@@ -329,6 +355,9 @@ To use the result in your own game, import the saved JSON in Vite with `import p
 | `app.before`, `app.after` | Callbacks receive elapsed seconds and a clamped frame interval. `app.timestamp` is the original browser timestamp in milliseconds. |
 | `app.limit`, `app.choose(tier)` | Zero follows display refresh. Positive limits suit menus. Choose automatic or a fixed tier. |
 | `app.onContext`, `app.onError` | Pause input on graphics loss. Restoration invalidates shadows, captures, exposure and history. |
+| `r.backend`, `r.output`, `r.hdrHeadroom`, `r.lost` | Active renderer, canvas range, peak highlight control and loss state. |
+| `r.screenBounce` | Set from 0 to 2 for an additional short-range diffuse bounce on WebGPU with `hybrid: true`. The default 0 disables the compute pass. See [Surfaces and light](finishes.md#nearby-reflections). |
+| `r.finishes` | Read `names`, `get(name)`, `set(name, patch)` or `reset(name)` to inspect and tune a cooked material. |
 | `r.camera`, `r.motion` | Perspective camera and optional screen-space blur vector. Update the projection matrix after changing field of view. |
 | `r.setTime(hour, seconds?)`, `r.setSky(id, seconds?)` | Hold or smoothly seek a decimal hour or named sky. Both default to an instant change. |
 | `r.setDayCycle(seconds)` | Run a full 24-hour loop in this many simulation seconds. Zero holds time. |
@@ -339,7 +368,7 @@ To use the result in your own game, import the saved JSON in Vite with `import p
 | `r.actors.pick(ray, maxDistance?)` | Closest actor bounds along a normalized Three.js ray. Check `CollisionMap.clear` for intervening static walls. `despawn` removes the actor and descendants. |
 | `r.water.wetness(point)`, `disturb(point, strength?)` | Query a foot or drop position and optionally make a wave. Simulated surfaces take priority. Wet materials retain their six wavefronts. |
 | `r.water.add(options)`, `remove(surface)`, `clear()` | Register a `WaterSurface`, detach one, or erase local disturbances across all surfaces. |
-| `r.stats`, `FrameMeter` | Resolution, HDR format, draw calls and triangles including auxiliary passes. Call `meter.add(elapsedMilliseconds, previousStats)` then `finish()` to report FPS and the 95th percentile frame time. |
+| `r.stats`, `FrameMeter` | Resolution, internal lighting format (`hdr`), draw calls and triangles including auxiliary passes. Call `meter.add(elapsedMilliseconds, previousStats)` then `finish()` to report FPS and the 95th percentile frame time. |
 | `Walker` | Fixed 120 Hz walking with sliding, stairs, gravity and optional head motion. Use `place` for teleports. The optional `onStep` receives pose, running state and landing state. This controller uses static boxes and upright players. |
 | `Navigation` | Construct from a collision map and level bounds. `path(from, to)` finds a walkable multi-level A* route or returns an empty list. Positions are at foot height. |
 | `ExplorerInput` | WASD, Shift, arrow keys, two-thumb touch, drag or pointer lock. `resume(true)` must run during a user gesture. Connect `onAction`, `onTouch` and `onRelease`. Pause via `release()`. |

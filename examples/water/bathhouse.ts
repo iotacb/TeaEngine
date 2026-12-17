@@ -5,6 +5,8 @@ import {
   shade,
   random,
   FX,
+  Kind,
+  tilePanel,
   TAU,
   X,
   Y,
@@ -14,21 +16,11 @@ import {
   type Daylight,
 } from '@tea-engine/core/author'
 import { pack } from '@tea-engine/core/compiler'
-import { resources } from '../meridian/world'
-import {
-  ballRadius,
-  barHeight,
-  deck,
-  floatSpan,
-  poolDepth,
-  poolLength,
-  poolWidth,
-  post,
-  rail,
-} from './drift-layout'
+import { alder, fan, headland } from './landscape'
+import { inflatables } from './inflatables'
+import { barHeight, deck, floatSpan, poolDepth, poolLength, poolWidth, post, rail } from './drift-layout'
 
 // A mountain lido with its own small probe grid and two lighting states.
-const rng = random(3458)
 const lamps: Light[] = []
 const shadow = { target: [0, 1.8, 0] as V3, width: 32, height: 20 }
 const dusk: Daylight = {
@@ -53,6 +45,7 @@ const w = new World({
     },
   },
   directional: true,
+  hybrid: true,
   contactRadius: 0.28,
   grid: { origin: [-8, -2.62, -12.5], spacing: 0.5, size: [33, 23, 51] },
   mirrors: [0, deck],
@@ -65,25 +58,110 @@ const w = new World({
     ...[-4, 0, 4].map(z => ({ position: [0, -0.8, z] as V3, color: [0.79, 1.97, 3.1] as V3, range: 4.9 })),
   ],
 })
-const pearl = material(0, 0xffefd7, 1.7, { rough: 0.35 })
-const gilded = material(0, 0xe2a451, 1.2, { metal: 0.83, rough: 0.23 })
+const pearl = material(0, 0xfff6ea, 1.7, { rough: 0.32, finish: { clearcoat: 0.37, coatRoughness: 0.16 } })
+const gilded = material(4, 0xeab45f, 0.43, {
+  metal: 0.96,
+  rough: 0.25,
+  finish: { name: 'Brass', roughnessScale: 1.43, anisotropy: 0.41, normalScale: 0.47, clearcoat: 0.13 },
+})
 const bronze = tint(gilded, 0x68422b)
-const steel = tint({ ...gilded, metal: 0.94, rough: 0.16 }, 0xd2deda)
+const steel = material(4, 0xe7f0f5, 0.36, {
+  metal: 1,
+  rough: 0.16,
+  finish: { name: 'Handrails', roughnessScale: 0.76, normalScale: 0.35, anisotropy: 0.66, wetness: 0.11 },
+})
 const onyx = tint(pearl, 0x11232a)
 const blue = tint(pearl, 0x122d47)
 const band = tint(pearl, 0x126e77)
-const glaze = material(3, 0x187577, 1.82, { fx: FX.tile, density: 10, rough: 0.27, albedo: [0.065, 0.27, 0.25] })
-const bed = tint({ ...glaze, scale: [2.97, 2.97], albedo: [0.31, 0.53, 0.55], density: 12 }, 0xb9e7ea)
-const lining = tint({ ...glaze, albedo: [0.23, 0.54, 0.52], density: 12 }, 0x95d2c7)
-const wall = material(1, 0xeddcc4, 5.1, { density: 9, rough: 0.75, albedo: [0.53, 0.47, 0.39] })
-const stone = material(2, 0xe1c7a6, 2.8, { density: 9, rough: 0.39, albedo: [0.44, 0.38, 0.31] })
-const travertine = { ...stone, fx: FX.floor, wet: 0.82 }
-const walnut = material(0, 0x673122, [1.9, 3.8], { density: 8, rough: 0.37, albedo: [0.21, 0.09, 0.045] })
-const mahogany = tint(walnut, 0x401f19)
+const glaze = material(3, 0x237676, 1.5, {
+  fx: FX.tile,
+  density: 10,
+  rough: 0.27,
+  albedo: [0.6, 0.6, 0.58],
+  finish: {
+    name: 'Wall glaze',
+    height: 0.003,
+    normalScale: 0.85,
+    clearcoat: 0.52,
+    coatRoughness: 0.13,
+    weathering: 0.06,
+  },
+})
+const bed = tint(
+  {
+    ...glaze,
+    scale: [1.6, 1.6],
+    density: 12,
+    finish: { name: 'Pool mosaic', height: 0.002, normalScale: 0.67, clearcoat: 0.14 },
+  },
+  0xcfedf1,
+)
+const lining = tint({ ...bed, scale: [1.28, 1.28] }, 0xa2e5df)
+const wall = material(1, 0xf6e3c9, 3.1, {
+  density: 9,
+  rough: 0.75,
+  albedo: [0.57, 0.55, 0.49],
+  finish: { name: 'Limewash', normalScale: 0.64, height: 0.002 },
+})
+const stone = material(2, 0xffebcc, 2.8, {
+  density: 9,
+  rough: 0.39,
+  albedo: [0.25, 0.22, 0.15],
+  finish: { normalScale: 0.82, height: 0.004 },
+})
+const travertine = material(3, 0xe1ceaf, 2.4, {
+  density: 12,
+  fx: FX.floor,
+  wet: 1,
+  albedo: [0.61, 0.6, 0.58],
+  finish: {
+    name: 'Deck',
+    normalScale: 0.89,
+    height: 0.0037,
+    clearcoat: 0.28,
+    coatRoughness: 0.17,
+    roughnessScale: 1.13,
+    wetness: 0.28,
+    puddles: 0.45,
+    wetRoughness: 0.084,
+    wetDarkening: 0.14,
+    rippleScale: 0.59,
+  },
+})
+const walnut = material(5, 0xf2eaee, [2.67, 2.7], {
+  density: 8,
+  rough: 0.37,
+  albedo: [0.2, 0.06, 0.02],
+  finish: {
+    name: 'Varnish',
+    clearcoat: 0.46,
+    coatRoughness: 0.225,
+    roughnessScale: 0.91,
+    normalScale: 0.34,
+    height: 0.002,
+  },
+})
+const mahogany = tint(walnut, 0x955d55)
+const windowGlass = material(0, 0xc0e6f8, 1, {
+  kind: Kind.glass,
+  fx: FX.pane,
+  trace: false,
+  rough: 0.07,
+  finish: {
+    name: 'Glazing',
+    ior: 1.51,
+    thickness: 0.012,
+    absorptionDistance: 0.18,
+    transmission: 0.982,
+    normalScale: 0.39,
+    frost: 0.045,
+    weathering: 0.22,
+  },
+})
 const lamp = tint({ ...pearl, trace: false, fx: FX.lamp }, 0xffda92)
 const aqua = tint(lamp, 0x57f9ed)
 const paint = tint(pearl, 0xe33822)
-const robe = tint({ ...pearl, fx: FX.fabric, rough: 0.91 }, 0xf3e7d2)
+const robe = tint({ ...pearl, fx: FX.fabric, rough: 0.91, finish: { weathering: 0.29 } }, 0xf3e7d2)
 const half = poolWidth / 2,
   end = poolLength / 2
 
@@ -96,12 +174,12 @@ function ladder(x: number, z: number) {
       [x - sign * 0.28, -1.7, z + offset],
       [x - sign * 0.28, 0.69, z + offset],
     ]
-    for (let i = 0; i <= 12; i++) {
-      const a = (i * Math.PI) / 12
+    for (let i = 0; i <= 32; i++) {
+      const a = (i * Math.PI) / 32
       path.push([x + sign * (0.09 - 0.37 * Math.cos(a)), 0.75 + 0.37 * Math.sin(a), z + offset])
     }
     path.push([x + sign * 0.46, deck, z + offset])
-    w.tube(steel, path, 0.034, 12)
+    w.tube(steel, path, 0.034, 24)
     w.rod(bronze, [x + sign * 0.46, deck, z + offset], [x + sign * 0.46, 0.2, z + offset], 0.078, 16)
     w.rod(steel, [x - sign * 0.28, -1.7, z + offset], [x, -1.7, z + offset], 0.033)
   }
@@ -119,8 +197,36 @@ for (const s of [-1, 1]) {
   w.collider([0, deck - 0.23, s * 10.5], [poolWidth, 0.46, 3])
   // A continuous collision floor lets the controller swim across the
   // frame. The camera height is selected in the game loop.
-  w.box(pearl, [s * (half + 0.09), 0.125, 0], [0.21, 0.112, 18.42])
-  w.box(pearl, [0, 0.125, s * (end + 0.09)], [poolWidth, 0.112, 0.21])
+  // Only the coping needs a real silhouette. Preserve the smooth collision
+  // plane while individual porcelain lips catch the grazing sunlight.
+  const grout = tint(pearl, 0x948e80)
+  const edge = { ...pearl, finish: { name: 'Coping', wetness: 0.46, wetDarkening: 0.08, clearcoat: 0.33 } }
+  w.box(grout, [s * (half + 0.09), 0.119, 0], [0.21, 0.1, 18.42])
+  w.box(grout, [0, 0.119, s * (end + 0.09)], [poolWidth - 0.03, 0.1, 0.21])
+  tilePanel(w, {
+    p: [s * (half + 0.09) - 0.105, 0.181, 9.21],
+    u: [0.21, 0, 0],
+    v: [0, 0, -18.42],
+    count: [1, 79],
+    depth: 0.011,
+    radius: 0.0037,
+    joint: 0.003,
+    damage: 0.021,
+    face: edge,
+    grout,
+  })
+  tilePanel(w, {
+    p: [-half + 0.015, 0.181, s * (end + 0.09) + 0.105],
+    u: [poolWidth - 0.03, 0, 0],
+    v: [0, 0, -0.21],
+    count: [36, 1],
+    depth: 0.011,
+    radius: 0.0037,
+    joint: 0.003,
+    damage: 0.021,
+    face: edge,
+    grout,
+  })
   w.floor(bronze, [s * (half + 0.29), deck + 0.005, 0], 0.144, 18.7)
   w.floor(bronze, [0, deck + 0.005, s * (end + 0.29)], poolWidth + 0.57, 0.144)
   for (let i = 0; i < 177; i++) w.floor(gilded, [s * (half + 0.29), deck + 0.009, -9.244 + i * 0.105], 0.142, 0.054)
@@ -184,6 +290,16 @@ for (let i = 0; i < 6; i++) {
       3.12 + r * Math.sin((k * Math.PI) / 22),
       d,
     ]
+    const pane: V3[] = [
+      [-1.84, 0.81, -0.028],
+      [1.84, 0.81, -0.028],
+      ...Array.from({ length: 23 }, (_, j) => point(j, 1.84, -0.028)),
+    ]
+    w.face(
+      windowGlass,
+      pane,
+      pane.map(([x, y]) => [0.5 + x / 3.68, (y - 0.81) / 4.15]),
+    )
     for (let j = 0; j < 22; j++) {
       const a = point(j, 1.84, 0),
         b = point(j + 1, 1.84, 0)
@@ -203,43 +319,45 @@ for (let i = 0; i < 6; i++) {
     for (const u of [-0.88, 0, 0.88])
       w.rod(bronze, [u, 0.82, 0], [u, 3.12 + Math.sqrt(1.75 ** 2 - u * u), 0], 0.022)
     w.rod(bronze, [-1.85, 3.12, 0], [1.85, 3.12, 0], 0.031)
+    w.rod(bronze, [-1.85, 2.02, 0], [1.85, 2.02, 0], 0.019)
+    for (let j = 1; j < 8; j++) {
+      if (j === 4) continue
+      w.rod(bronze, point((22 * j) / 8, 0.37, 0.025), point((22 * j) / 8, 1.77, 0.025), 0.014, 6)
+    }
+    w.tube(
+      gilded,
+      Array.from({ length: 23 }, (_, j) => point(j, 0.37, 0.026)),
+      0.023,
+      8,
+    )
     w.rod(gilded, [-2, 1.22, 0.12], [2, 1.22, 0.12], 0.037)
     for (let j = -5; j <= 5; j++) w.rod(onyx, [j * 0.34, 0.81, 0.12], [j * 0.34, 1.22, 0.12], 0.011)
   })
 }
 
-// Layered peaks beyond the arcade. Each ridge descends to a scree slope
-// and the lakeshore. Keep this distant geometry out of the bake.
-for (let j = 0; j < 3; j++) {
-  const rock = material(2, [0x2d5156, 0x48677f, 0x7392ad][j], 12, { trace: false, albedo: [0.14, 0.18, 0.21] })
-  const snow = tint(rock, 0xd1dde5)
-  let last: V3[] | undefined
-  for (let i = -145; i <= 145; i++) {
-    const z = i,
-      x = -27 - j * 19 + rng(-1, 1)
-    const y =
-      -1 +
-      5.6 * j +
-      3.4 * Math.sin(0.127 * z + 2.6 * j) +
-      2.4 * Math.cos(0.236 * z - j) +
-      0.59 * Math.sin(0.67 * z) +
-      rng(-0.62, 0.62)
-    const p: V3[] = [
-      [x, y, z],
-      [x + 2.3, y - 1.1 - rng(0.18, 1.9), z + 0.29],
-      [x + 6 + rng(-1.4, 1.4), 0.47 * y - 3, z],
-      [x + 11, -8, z],
-    ]
-    if (last)
-      for (let k = 0; k < 3; k++) {
-        const m = k === 0 && y > 9.6 ? snow : rock
-        w.face(shade(m, rng(0.91, 1.07)), [last[k], p[k], last[k + 1]])
-        w.face(shade(m, rng(0.81, 1.04)), [last[k + 1], p[k], p[k + 1]])
-      }
-    last = p
+// Layered headlands across the lake and a small grove on the near bank.
+const shale = material(7, 0xa0b4ca, 6, { trace: false })
+for (let row = 0; row < 3; row++) {
+  const radius = 30 + row * 19
+  for (let i = -1; i <= 1; i++) {
+    const z = 71 * i + 9 * Math.sin(row * 1.72 + i)
+    w.at([-radius, -3.3, z], -Math.PI / 2, () => {
+      const rock = tint(shale, [0x578373, 0x5790b3, 0x79ace0][row])
+      headland(w, rock, 6, 504 + row * 52 + i, 94, 23 + row * 4, 7 + row * 8.6, 92 - row * 32)
+    })
   }
 }
-w.floor(tint({ ...stone, trace: false, density: 0 }, 0x3e798c), [-40, -3.3, 0], 70, 240)
+w.floor(
+  material(0, 0x45758b, 5, { trace: false, rough: 0.73, finish: { clearcoat: 0.06 } }),
+  [-46, -3.32, 0],
+  88,
+  222,
+)
+w.box(tint({ ...stone, trace: false, density: 0 }, 0x87845b), [-9.96, -2.14, 0], [4.3, 3.98, 39])
+w.box(tint({ ...stone, trace: false, density: 0 }, 0xd8bc8d), [-8.37, -0.14, 0], [1.16, 0.19, 32])
+for (const z of [-10.91, -3.79, 4.52, 11.38]) {
+  w.at([-10.98, -0.14, z], z, () => alder(w, stone, 6, Math.round(935 * z)))
+}
 
 function sconce(x: number, y: number, d: number) {
   w.bevelBox(bronze, [x, y, d], [0.26, 0.91, 0.096], 0.028)
@@ -404,17 +522,7 @@ for (const [x, z] of [
     )
     w.ring(gilded, [0, 0.615, 0], Y, 0.441, 0.017)
     w.disc(onyx, [0, 0.715, 0], Y, 0.41)
-    for (let i = 0; i < 27; i++)
-      w.at([0, 0.72, 0], i * 2.39, () => {
-        const length = rng(0.49, 1.87),
-          lean = rng(0.29, 0.84)
-        const leaf = tint({ ...pearl, fx: FX.leaf }, [0x306346, 0x457647, 0x859e50, 0x34523b][i % 4])
-        w.grid(leaf, 2, 7, (u, v) => [
-          (u - 0.5) * 0.23 * Math.sin(Math.PI * v),
-          v * length - lean * v ** 3 + 0.044 * Math.abs(2 * u - 1) * Math.sin(Math.PI * v),
-          0.085 + lean * (v * 0.33 + v * v * 0.68),
-        ])
-      })
+    w.at([0, 0.72, 0], z, () => fan(w, 6, Math.round(183 * x - 367 * z), 1.03))
     w.collider([0, 0.4, 0], [0.75, 0.8, 0.75])
   })
 }
@@ -440,21 +548,20 @@ for (const [id, mat] of [
       w.ring(mat, [0, 0, z], Z, 0.064, 0.012, 10, 5)
     }
   })
-w.model('ball', () => {
-  for (let i = 0; i < 8; i++) {
-    const mat = [paint, pearl, band, pearl][i % 4]
-    const point = (u: number, v: number): V3 => {
-      const a = (TAU * (u + i)) / 8,
-        b = Math.PI * (v - 0.5)
-      return [
-        ballRadius * Math.sin(a) * Math.cos(b),
-        ballRadius * Math.sin(b),
-        ballRadius * Math.cos(a) * Math.cos(b),
-      ]
-    }
-    w.grid(mat, 5, 16, point, point)
-  }
-  for (const s of [-1, 1]) w.disc(blue, [0, s * 0.233, 0], [0, s, 0], 0.041)
-})
+inflatables(w, pearl)
 
-await pack(w, 'drift', resources)
+await pack(w, 'drift', {
+  files: [
+    'press-glaze',
+    'lido-lime',
+    'press-cement',
+    'lido-tile',
+    'lido-brush',
+    'press-deck',
+    'lido-foliage',
+    'press-shale',
+  ],
+  relief: [1, 2, 3, 4, 5, 7],
+  masks: [3, 4],
+  weather: 'weather',
+})

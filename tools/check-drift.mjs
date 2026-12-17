@@ -48,7 +48,7 @@ async function checkSplash(page) {
       wet,
       drained: floor.litres < wet,
       ended: !pool.volumes.length && !spray.count && !spray.sheetCount,
-      error: tea.gpu.getContext().getError(),
+      error: window.graphicsError(tea),
     }
   })
   assert.ok(result.count > 300 && result.sheetCount > 10 && result.frozen && result.changed > 100)
@@ -126,7 +126,7 @@ async function checkCaustics(page) {
       masked,
       night,
       crossing,
-      error: tea.gpu.getContext().getError(),
+      error: window.graphicsError(tea),
     }
   })
   assert.ok(crossing < 2, 'The waterline should remain intact when changing the near plane')
@@ -157,7 +157,7 @@ export async function checkDrift(page, touch) {
       String(pose) === String(sheet.point(8, 10)),
       pool.volumes.length > 1,
       pool.level < pool.restLevel,
-      tea.gpu.getContext().getError(),
+      window.graphicsError(tea),
     ]
     const quality = tea.quality
     tea.setQuality('compact')
@@ -281,7 +281,7 @@ export async function checkDrift(page, touch) {
   await page.keyboard.up('w')
   await page.keyboard.press('r')
   await page.waitForFunction(() => window.tea.environment.clock.night < 0.02)
-  assert.equal(await page.evaluate(() => window.tea.gpu.getContext().getError()), 0)
+  assert.equal(await page.evaluate(() => window.graphicsError(window.tea)), 0)
   await checkSplash(page)
   await checkCaustics(page)
   await page.keyboard.press('5')
@@ -328,10 +328,7 @@ export async function checkDrift(page, touch) {
   await touch.waitForFunction(() => window.walker.x === 6)
   await touch.tap('#throw')
   await touch.waitForFunction(displaced)
-  assert.deepEqual(await touch.evaluate(() => [window.tea.floatHDR, window.tea.gpu.getContext().getError()]), [
-    false,
-    0,
-  ])
+  assert.deepEqual(await touch.evaluate(() => [window.tea.floatHDR, window.graphicsError(window.tea)]), [false, 0])
   await checkSplash(touch)
   await scene('Sea').tap()
   await touch.waitForFunction(() => window.tea?.water.surfaces.size === 3)

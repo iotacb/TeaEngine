@@ -1,5 +1,5 @@
 import { preview } from 'vite'
-import { launch } from './browser.mjs'
+import { launch, watchGraphics } from './browser.mjs'
 import { checkDrift } from './check-drift.mjs'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
@@ -14,6 +14,7 @@ try {
   browser = await launch()
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   const issues = []
+  await watchGraphics(page)
   page.on('pageerror', e => issues.push(e.message))
   page.on('response', r => {
     if (r.status() >= 400) issues.push([r.status(), r.url()])
@@ -147,10 +148,11 @@ try {
     const photo = await tea.renderStill({ maxSide: 640, samples: 4 })
     for (const body of tea.water.surfaces) tea.water.remove(body)
     tea.draw(runtime.time, 0)
-    return [photo.width, surface.time === before, tea.gpu.getContext().getError()]
+    return [photo.width, surface.time === before, window.graphicsError(tea)]
   })
   assert.deepEqual(still, [640, true, 0])
   const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  await watchGraphics(touch)
   touch.on('pageerror', e => issues.push(e.message))
   touch.on('console', m => {
     if (m.type() === 'error') issues.push(m.text())
@@ -171,10 +173,7 @@ try {
   await touch.waitForFunction(() => [...window.tea.water.surfaces].some(s => s.seabed && s.time > 0.2))
   await touch.getByRole('button', { name: 'Ocean', exact: true }).tap()
   await touch.waitForFunction(breakingBow)
-  assert.deepEqual(await touch.evaluate(() => [window.tea.floatHDR, window.tea.gpu.getContext().getError()]), [
-    false,
-    0,
-  ])
+  assert.deepEqual(await touch.evaluate(() => [window.tea.floatHDR, window.graphicsError(window.tea)]), [false, 0])
   await checkDrift(page, touch)
   await touch.close()
   assert.deepEqual(issues, [])

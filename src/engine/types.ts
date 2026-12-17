@@ -1,3 +1,6 @@
+import type { SurfaceFinish } from './finish'
+export type { FinishPatch, SurfaceFinish } from './finish'
+
 /** Tea world coordinates are right-handed, Y up, in metres. */
 export type V3 = [number, number, number]
 export type V2 = [number, number]
@@ -72,6 +75,8 @@ export type Chunk = {
 export type TextureLibrary = {
   files: readonly string[]
   relief: readonly number[]
+  /** Layers with a companion linear occlusion, wetness and metalness image. */
+  masks?: readonly number[]
   weather?: string
 }
 export type Quantization = { origin: V3; units: V3; texels: V2 }
@@ -88,7 +93,9 @@ export type WorldData = {
   colliders: Collider[]
   regions: Region[]
   chunks: Chunk[]
-  receivers: { plane: number; spaces: number; bounds: AABB; fx?: number; wet?: number }[]
+  receivers: { plane: number; spaces: number; bounds: AABB; fx?: number; wet?: number; finish?: number }[]
+  /** One-based row in the reserved word at byte six of a version 3 vertex. */
+  finishes?: readonly SurfaceFinish[]
   vertices: number
   indices: number
   vertexBytes: number

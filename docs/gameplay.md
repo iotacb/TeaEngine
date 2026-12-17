@@ -1,6 +1,6 @@
 # TeaEngine game development playbook
 
-Use this guide when building a game with **TeaEngine 0.2.0**. It follows a project from a blank brief to a tested browser build. The companion **engine reference** contains complete implementations of a room, a browser entry and an inspector. Find it at `docs/engine.md` in the starter or source checkout, and `README.md` in the installed SDK. [Relay](relay.md) is a runnable, tested replacement for the starter's gameplay.
+Use this guide when building a game with **TeaEngine 0.3.0**. It follows a project from a blank brief to a tested browser build. The companion **engine reference** contains complete implementations of a room, a browser entry and an inspector. Find it at `docs/engine.md` in the starter or source checkout, and `README.md` in the installed SDK. [Relay](relay.md) is a runnable, tested replacement for the starter's gameplay.
 
 | What you need | Start here |
 | --- | --- |
@@ -16,7 +16,7 @@ Use this guide when building a game with **TeaEngine 0.2.0**. It follows a proje
 
 ## 1. Bootstrap
 
-TeaEngine works best for rooms, courtyards, connected buildings and other scenes where architecture remains in place. It supplies a WebGL 2 renderer, offline scene compiler, native lighting solver, first-person controller and browser services. Your game owns the rules, menus, camera direction, objectives, inventory, saves and content. For example, a movable gate needs an actor for the visible gate and a gameplay decision about when the passage is blocked. Spawning the actor alone supplies no physics.
+TeaEngine works best for rooms, courtyards, connected buildings and other scenes where architecture remains in place. It supplies WebGPU and WebGL 2 renderers, offline scene compiler, native lighting solver, first-person controller and browser services. Your game owns the rules, menus, camera direction, objectives, inventory, saves and content. For example, a movable gate needs an actor for the visible gate and a gameplay decision about when the passage is blocked. Spawning the actor alone supplies no physics.
 
 ### Choose the starting point
 
@@ -24,9 +24,9 @@ TeaEngine works best for rooms, courtyards, connected buildings and other scenes
 | --- | --- |
 | `TeaEngine-starter.zip` | Extract into a fresh game folder. This is the shortest path to editing a working game. |
 | Engine source checkout | At the repository root, run `npm ci` then `npm run starter`. Extract `release/TeaEngine-starter.zip` elsewhere. Building the starter runs the native solver. The template in `examples/starter` lacks the generated manifest, package and level. |
-| Existing TypeScript and Vite project | Put the SDK tarball in a local `vendor/` directory. For version 0.2.0 run `npm install ./vendor/tea-engine-core-0.2.0.tgz` and `npm install -D tsx`. Follow the reference's Atrium example to create the room, HTML and entry. |
+| Existing TypeScript and Vite project | Put the SDK tarball in a local `vendor/` directory. For version 0.3.0 run `npm install ./vendor/tea-engine-core-0.3.0.tgz` and `npm install -D tsx`. Follow the reference's Atrium example to create the room, HTML and entry. |
 
-Use Node 22.12 or newer, npm and a WebGL 2 browser. In a clean extracted **starter**, run these commands from the directory containing `package.json`.
+Use Node 22.12 or newer, npm and a browser with WebGPU or WebGL 2. In a clean extracted **starter**, run these commands from the directory containing `package.json`.
 
 ```sh
 npm ci
@@ -132,7 +132,7 @@ For larger projects keep a thin `main.ts`. Separate a deterministic rules module
 
 **Changing the camera.** For an overhead or fixed-camera puzzle, keep `TeaRuntime` and use `r.camera.position.set(...)` and `r.camera.lookAt(...)` from your own controller. Calling `player.camera` later in the same frame will overwrite it. For non-walking games you can omit `Walker` and `ExplorerInput`. Keep a single owner of the view and a single render loop.
 
-**Changing the genre.** This SDK includes a walking controller for fixed solid boxes, actor transforms and route planning. It does not expose a general rigid-body solver, skeletal animation system, network synchronization or a built-in glTF scene importer. Plan a game-specific integration if these are requirements. A raw Three.js object added without the engine's material, visibility and pass integration will not automatically receive TeaEngine lighting or participate in picking.
+**Changing the genre.** This SDK includes a walking controller for fixed solid boxes, actor transforms and route planning. It does not expose a general rigid-body solver, skeletal animation system, network synchronization or a built-in glTF scene importer. Plan a game-specific integration if these are requirements. For custom Three.js shaders choose `backend: 'webgl2'` during startup. A raw Three.js object added without the engine's material, visibility and pass integration will not automatically receive TeaEngine lighting or participate in picking.
 
 ## 4. Build a world
 
@@ -195,6 +195,8 @@ const concrete = await assets.add('quarry-concrete', 'art/concrete.png', {
 3. Set `rough` and `metal` for the physical surface. Use tint for inexpensive variations of a shared layer. Compare the albedo view against the final image before raising light energy. `Materials.add` estimates the linear reflectance used by the baker. Override `albedo` deliberately when that estimate is misleading.
 4. Start large lightmapped rectangles around 6–12 texels per metre. Thin trim, irregular meshes and movable actors can rely on probes. Doubling a wall's density roughly quadruples its lightmap area. Reserve high densities for visible shadow and bounce gradients.
 5. Call `await assets.weather()` once before packing to create shared surface noise. Keep `await pack(world, id, assets.library)` last. The library snapshots its lists when read. Await all material generation before handing it to the packer.
+
+For live adjustment set `properties.finish.name` on an authored material and use `r.finishes.set(name, patch)` in the game. Try `?materials` in the inspector and see [Surfaces and light](finishes.md) for wetness, metal, glass and ORM maps.
 
 For glass, cut an opening and put a `Kind.glass`, `FX.pane` surface in it with `trace: false`. For foliage use a cutout texture, `Kind.cutout` and `FX.leaf` or wind-responsive `FX.canopy`. Check exposure from both sides outdoors. For emissive indicators use `FX.glow` and add any actual light source separately.
 
@@ -422,6 +424,7 @@ Open `lab.html` with the same project and level. The inspector renders a separat
 
 | Symptom | First check | Practical fix |
 | --- | --- | --- |
+| WebGPU unavailable | Check HTTPS or localhost, adapter selection and device limits. | Use `backend: 'auto'` and log `r.backend` and `r.output`. A forced WebGPU request is strict. |
 | `WebGL 2 is unavailable` | Graphics context creation, device support, hardware acceleration | Give a useful startup error. The encoded HDR fallback still requires WebGL 2. |
 | Cannot resolve Node built-ins, Sharp or filesystem modules in Vite | Browser import graph | Move authoring and packing imports into Node files. Share IDs or types separately. |
 | `Failed to load`, unexpected JSON, or a white screen after hosting | Requested URL, response code, content type and first bytes | Match world ID, build base and file case. Check for an HTML fallback page served as an asset. |

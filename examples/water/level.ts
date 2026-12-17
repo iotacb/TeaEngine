@@ -1,9 +1,10 @@
-import { World, material, tint, random, shade, clamp, FX, Y, type V3 } from '@tea-engine/core/author'
+import { World, material, tint, random, shade, clamp, FX, Kind, Y, type V3 } from '@tea-engine/core/author'
 import { pack } from '@tea-engine/core/compiler'
 import { resources } from '../meridian/world'
 import { mountain } from './mountain'
 import { origin } from './stream'
 import { beach } from './beach'
+import { fan, headland } from './landscape'
 
 const w = new World({
   sun: { direction: [-0.52, 0.6, -0.86], energy: [6.9, 5.84, 4.33], sky: [0.83, 1.18, 1.63] },
@@ -17,20 +18,73 @@ const w = new World({
     portals: [],
   },
   mirrors: [0, 1.077],
+  directional: true,
+  hybrid: true,
+  contactRadius: 0.22,
+  reflections: [{ position: [24, 2.1, 0], bounds: [13.6, 0.59, -9.6, 34.4, 6.6, 9.6] }],
   lights: [],
   fog: [0.27, 0.42, 0.55],
   skyColor: [0.17, 0.54, 1.21],
-  horizon: [1.32, 1.53, 1.69],
+  horizon: [0.78, 1.16, 1.58],
 })
-const cream = material(0, 0xfff2d9, 2.2, { rough: 0.47 })
+const cream = material(3, 0xfff8ea, 2.2, { rough: 0.34, finish: { clearcoat: 0.37, coatRoughness: 0.17 } })
 const navy = tint(cream, 0x103347)
 const red = tint(cream, 0xed4b20)
-const brass = material(0, 0xe7a342, 1, { metal: 0.5, rough: 0.31 })
-const glass = material(0, 0x174357, 1, { metal: 0.42, rough: 0.18 })
-const rubber = tint(cream, 0x142126)
-const stone = material(2, 0xe4cfad, 3.2, { density: 6, albedo: [0.46, 0.38, 0.32] })
-const rust = tint(stone, 0xba5133)
-const tile = material(3, 0x489caa, 2.1, { density: 8, fx: FX.tile })
+const brass = material(5, 0xffc15e, 0.46, {
+  metal: 0.98,
+  rough: 0.21,
+  finish: { name: 'Brass', roughnessScale: 1.04, anisotropy: 0.42, normalScale: 0.37 },
+})
+const chrome = material(5, 0xe6edf4, 0.4, {
+  metal: 1,
+  rough: 0.16,
+  finish: { name: 'Handrails', roughnessScale: 0.74, anisotropy: 0.58, normalScale: 0.35, wetness: 0.12 },
+})
+const glass = material(3, 0x5195be, 1, {
+  kind: Kind.glass,
+  fx: FX.pane,
+  trace: false,
+  rough: 0.09,
+  finish: {
+    name: 'Cabin windows',
+    transmission: 0.94,
+    ior: 1.51,
+    thickness: 0.015,
+    absorptionDistance: 0.055,
+    weathering: 0.16,
+  },
+})
+const rubber = tint({ ...cream, rough: 0.67, finish: { clearcoat: 0.05 } }, 0x142126)
+const stone = material(6, 0xe8c99e, 3.2, {
+  density: 7,
+  albedo: [0.56, 0.5, 0.43],
+  finish: { normalScale: 1.07, height: 0.003, weathering: 0.13 },
+})
+const rust = tint({ ...stone, fx: FX.wall }, 0xb65636)
+const tile = material(4, 0x60b5cc, 1.6, {
+  density: 12,
+  fx: FX.tile,
+  albedo: [0.61, 0.6, 0.58],
+  finish: { name: 'Basin', height: 0.003, clearcoat: 0.24, normalScale: 0.86 },
+})
+const pavement = material(4, 0xd3c0a3, 2.4, {
+  density: 10,
+  fx: FX.floor,
+  wet: 1,
+  albedo: [0.61, 0.6, 0.58],
+  finish: {
+    name: 'Deck',
+    height: 0.004,
+    clearcoat: 0.27,
+    coatRoughness: 0.22,
+    roughnessScale: 1.26,
+    wetness: 0.23,
+    puddles: 0.46,
+    wetRoughness: 0.104,
+    wetDarkening: 0.14,
+    rippleScale: 0.57,
+  },
+})
 const rng = random(610)
 
 // A small harbour launch. The keel is below y=0 and the bow points down -Z.
@@ -87,6 +141,14 @@ w.model('launch', () => {
   w.box(cream, [0, 0.27, -2.62], [0.085, 1.45, 0.53])
   w.bevelBox(cream, [0, 0.85, -0.35], [1.55, 0.78, 1.83], 0.062)
   w.bevelBox(glass, [0, 1.53, -0.31], [1.505, 0.62, 1.74], 0.036)
+  // The wheelhouse is visible through the tinted safety glass.
+  w.box(navy, [0, 1.235, -0.31], [1.44, 0.05, 1.62])
+  w.bevelBox(rubber, [0, 1.3, -0.89], [1.32, 0.16, 0.28], 0.036)
+  for (const s of [-1, 1]) {
+    w.bevelBox(navy, [s * 0.34, 1.38, 0.22], [0.42, 0.3, 0.11], 0.043)
+    w.rod(brass, [s * 0.34, 1.28, -0.85], [s * 0.34, 1.43, -0.61], 0.023)
+  }
+  w.ring(rubber, [0.34, 1.43, -0.61], [0, 0.4, 0.7], 0.115, 0.014, 24)
   for (const x of [-0.51, 0, 0.51]) w.box(cream, [x, 1.53, -0.31], [0.05, 0.64, 1.78])
   w.bevelBox(navy, [0, 1.846, -0.3], [1.76, 0.094, 2.07], 0.04)
   w.bevelBox(red, [0, 1.93, -0.3], [1.79, 0.138, 2.1], 0.065)
@@ -107,9 +169,14 @@ w.model('launch', () => {
 })
 
 w.model('ring', () => {
-  w.ring(red, [0, 0, 0], Y, 0.36, 0.101, 48, 12)
+  const vinyl = { name: 'Lifering', clearcoat: 0.7, coatRoughness: 0.12, wetness: 0.37, wetDarkening: 0.055 }
+  w.ring({ ...red, finish: vinyl }, [0, 0, 0], Y, 0.36, 0.101, 72, 22)
+  w.ring(tint(red, 0xc84624), [0, 0, 0], Y, 0.46, 0.0037, 72, 5)
   for (let i = 0; i < 4; i++)
-    w.at([0, 0, 0], (i * Math.PI) / 2, () => w.rod(cream, [-0.07, 0, 0.356], [0.07, 0, 0.356], 0.109, 16))
+    w.at([0, 0, 0], (i * Math.PI) / 2, () => {
+      w.rod({ ...cream, finish: vinyl }, [-0.07, 0, 0.356], [0.07, 0, 0.356], 0.109, 24)
+      for (const s of [-1, 1]) w.rod(navy, [s * 0.055, 0, 0.356], [s * 0.058, 0, 0.356], 0.11, 24)
+    })
 })
 
 // Rock shelves, a striped stone tower and a low, broken horizon.
@@ -161,21 +228,12 @@ w.at([-18, 2.37, -31], 0, () => {
   w.rod(red, [0, 10.06, 0], [0, 11.11, 0], 1.25, 32, 0.14)
   w.rod(navy, [0, 11.11, 0], [0, 12.12, 0], 0.045)
 })
-for (let i = 0; i < 9; i++) {
-  const a = i * 0.75,
-    r = rng(82, 104)
-  w.at([r * Math.sin(a), -1, r * Math.cos(a)], a, () => {
-    const slate = tint(rock, 0x718387)
-    const peak = rng(6, 14)
-    let last: V3 = [-23, 0, 0]
-    for (let j = 1; j <= 48; j++) {
-      const h = Math.sin((j * Math.PI) / 48) * (peak + 2 * Math.sin(j * 0.47) + rng(-0.9, 0.9))
-      const next: V3 = [-23 + j * 0.96, h, rng(-2, 2)]
-      const a: V3 = [last[0], 0, last[2] - 5],
-        b: V3 = [next[0], 0, next[2] - 5]
-      w.face(slate, [a, last, next, b])
-      last = next
-    }
+const shale = material(8, 0xacc4d6, 6, { trace: false })
+for (let i = 0; i < 10; i++) {
+  const a = i * 0.649,
+    r = 84 + 12 * Math.sin(5.18 * i)
+  w.at([r * Math.sin(a), 0, r * Math.cos(a)], a, () => {
+    headland(w, shale, 7, 93 + i * 55, 54, 22, 12 + 5 * Math.sin(i * 3.93), 20)
   })
 }
 
@@ -183,10 +241,16 @@ for (let i = 0; i < 9; i++) {
 w.at([24, 0, 0], 0, () => {
   w.box(tile, [0, -0.17, 0], [20, 2, 18], true)
   for (const s of [-1, 1]) {
-    w.box(stone, [s * 7.5, 0.94, 0], [5, 0.25, 18], true)
-    w.box(stone, [0, 0.94, s * 7.5], [10, 0.25, 3], true)
-    w.box(cream, [s * 5.1, 1.054, 0], [0.2, 0.063, 12.4])
-    w.box(cream, [0, 1.054, s * 6.1], [10, 0.063, 0.2])
+    w.box(pavement, [s * 7.5, 0.94, 0], [5, 0.25, 18], true)
+    w.box(pavement, [0, 0.94, s * 7.5], [10, 0.25, 3], true)
+    w.bevelBox(cream, [s * 5.1, 1.054, 0], [0.2, 0.063, 12.4], 0.012, 2)
+    w.bevelBox(cream, [0, 1.054, s * 6.1], [10, 0.063, 0.2], 0.012, 2)
+    w.floor(navy, [s * 5.13, 1.087, 0], 0.033, 12.292)
+    w.floor(navy, [0, 1.087, s * 6.13], 10.26, 0.033)
+    w.floor(rubber, [s * 5.286, 1.067, 0], 0.137, 12.7)
+    w.floor(rubber, [0, 1.067, s * 6.286], 10.44, 0.137)
+    for (let i = 0; i < 158; i++) w.floor(chrome, [s * 5.286, 1.069, (i - 78.5) * 0.08], 0.129, 0.034)
+    for (let i = 0; i < 130; i++) w.floor(chrome, [(i - 64.5) * 0.08, 1.069, s * 6.286], 0.034, 0.129)
     w.floor(navy, [s * 1.65, 0.835, 0], 0.11, 10.9)
     for (const z of [-5.4, 5.4]) w.floor(navy, [s * 1.65, 0.836, z], 1, 0.11)
     w.collider([s * 9.85, 2, 0], [0.2, 3, 18])
@@ -200,10 +264,16 @@ w.at([24, 0, 0], 0, () => {
       w.rod(navy, [-9.84, y, s * 8.84], [9.84, y, s * 8.84], 0.028)
     }
     for (const x of [3.7, 4.29]) {
-      w.rod(brass, [s * x, 0.83, 5.71], [s * x, 1.72, 5.71], 0.039)
-      w.rod(brass, [s * x, 1.07, 6.42], [s * x, 1.72, 6.42], 0.039)
-      w.rod(brass, [s * x, 1.72, 5.71], [s * x, 1.72, 6.42], 0.039)
+      const path: V3[] = [[s * x, 0.83, 5.71]]
+      for (let k = 0; k <= 32; k++) {
+        const a = (k * Math.PI) / 32
+        path.push([s * x, 1.59 + 0.355 * Math.sin(a), 6.065 - 0.355 * Math.cos(a)])
+      }
+      path.push([s * x, 1.065, 6.42])
+      w.tube(chrome, path, 0.036, 24)
+      w.rod(chrome, [s * x, 1.065, 6.42], [s * x, 1.11, 6.42], 0.077, 20, 0.054)
     }
+    w.bevelBox(chrome, [s * 3.995, 0.938, 5.71], [0.59, 0.035, 0.15], 0.012, 2)
   }
   for (let i = -2; i <= 2; i++) {
     w.at([i * 3.1, 1.065, -6.8], 0, () => {
@@ -238,16 +308,28 @@ w.at([24, 0, 0], 0, () => {
     })
   }
   for (const z of [-5.3, -1.7, 2.1, 5.6]) {
-    w.rod(rust, [7.1, 1.065, z], [7.1, 1.9, z], 0.41, 16, 0.61)
-    w.rod(rock, [7.1, 1.9, z], [7.1, 2.53, z], 0.135, 8)
-    for (let j = 0; j < 18; j++)
-      w.ellipsoid(
-        tint(rock, j % 2 ? 0x436544 : 0x66844a),
-        [7.1 + rng(-0.54, 0.54), rng(2.4, 3.62), z + rng(-0.42, 0.42)],
-        [0.48, 0.76, 0.53],
-        8,
-        5,
+    w.at([7.1, 1.065, z], 0, () => {
+      w.lathe(
+        rust,
+        [0, 0, 0],
+        [
+          [0, 0.331],
+          [0.047, 0.379],
+          [0.09, 0.381],
+          [0.11, 0.34],
+          [0.623, 0.482],
+          [0.71, 0.499],
+          [0.77, 0.514],
+          [0.826, 0.514],
+          [0.84, 0.49],
+        ],
+        40,
       )
+      w.disc(rock, [0, 0.82, 0], Y, 0.485, 40)
+      for (const h of [0.644, 0.72]) w.ring(cream, [0, h, 0], Y, 0.488 + 0.16 * (h - 0.644), 0.019, 40, 6)
+      w.ring(brass, [0, 0.818, 0], Y, 0.511, 0.014, 40, 6)
+      w.at([0, 0.824, 0], 0, () => fan(w, 7, Math.round(z * 330), 1.35))
+    })
   }
 })
 
@@ -289,4 +371,17 @@ for (let i = 0; i < 580; i++) {
 for (const face of w.faces) face.spaces = 1
 w.space(2, () => w.at(origin, Math.PI, () => mountain(w)))
 
-await pack(w, 'water', resources)
+await pack(w, 'water', {
+  files: [
+    ...resources.files.slice(0, 3),
+    'press-glaze',
+    'lido-tile',
+    'lido-brush',
+    'lido-lime',
+    'lido-foliage',
+    'press-shale',
+  ],
+  relief: [1, 2, 4, 5, 6, 8],
+  masks: [4, 5],
+  weather: resources.weather,
+})

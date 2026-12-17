@@ -27,7 +27,6 @@ import {
   WebGLRenderTarget,
   type IUniform,
   type PerspectiveCamera,
-  type WebGLRenderer,
 } from 'three'
 import type { Visibility } from './visibility'
 import type { ActorLayer } from './actors'
@@ -36,6 +35,7 @@ import type { WaterRim } from './water-rim'
 import type { WaterField } from './water'
 import { terrainGrids } from './water-terrain'
 import { WaterfallGeometry, sprayGeometry } from './waterfall-geometry'
+import { isWebGPU, type DrawDevice } from './device'
 import vertex from './shaders/water.vert?raw'
 import fragment from './shaders/water.frag?raw'
 import room from './shaders/room.glsl?raw'
@@ -111,6 +111,8 @@ export class WaterPass {
   private readonly backing = { value: false }
   needsBackdrop = false
   readonly heights: number[] = []
+  /** Nearest visible interfaces below and above the viewer. */
+  readonly paneBand = new Vector2()
   private readonly entries = new Map<WaterSurface, Entry>()
   private readonly under: WebGLRenderTarget
   private readonly through: WebGLRenderTarget
@@ -158,6 +160,7 @@ export class WaterPass {
       uWaterColor: new Vector3(...body.color),
       uClarity: body.clarity,
       uRefraction: body.refraction,
+      uCapillary: body.capillary,
       uCaustics: body.caustics,
       uBubbles: body.bubbles,
       uWaterTime: 0,
@@ -198,6 +201,24 @@ export class WaterPass {
         }
       }
       const material = new RawShaderMaterial({
+        name:
+          geometry === overflow
+            ? 'overflow'
+            : geometry === sheets
+              ? 'sheet'
+              : geometry === impacts
+                ? 'impact'
+                : geometry === contacts
+                  ? 'contact'
+                  : spray
+                    ? 'spray'
+                    : geometry instanceof WaterfallGeometry
+                      ? 'cascade'
+                      : body.ocean
+                        ? wash
+                          ? 'shore'
+                          : 'ocean'
+                        : 'pool',
         glslVersion: GLSL3,
         vertexShader: geometry === sheets ? sheetVS : vertex,
         fragmentShader: this.encoding + room + caustics + fragment,
@@ -291,6 +312,7 @@ export class WaterPass {
       })
     }
     const material = new RawShaderMaterial({
+      name: data ? 'bubbles' : 'lift',
       glslVersion: GLSL3,
       uniforms,
       vertexShader: data ? bubbleVS : dropShape + dropVS,
@@ -317,12 +339,35 @@ export class WaterPass {
   }
 
   private readonly receivers = new Set<WaterSurface>()
+  private readonly projectors = new Map<WaterSurface, number>()
+
+  project(gpu: DrawDevice, resolution: number) {
+    if (!isWebGPU(gpu)) return
+    const u = this.uniforms
+    for (const value of u.uFocusGrid.value) value.w = 0
+    if (!resolution || u.uSun.value.y < 0.04) return
+    let slot = 0
+    for (const [body, index] of this.projectors) {
+      const texture = this.entries.get(body)!.map
+      gpu.projectCaustics(
+        slot++,
+        body,
+        texture,
+        u.tWeather.value,
+        u.uSun.value,
+        resolution,
+        u.uFocusGrid.value[index],
+      )
+      if (slot === 2) break
+    }
+  }
 
   // Shade the actual pool geometry once, before the water bends its image.
   // Retain the mesh-masked path for irregular banks and unbounded oceans.
   private lighting(water: WaterField, camera: PerspectiveCamera) {
     const u = this.uniforms
     this.receivers.clear()
+    this.projectors.clear()
     let n = 0,
       fronts = 0
     const add = (body: WaterSurface, reach: number) => {
@@ -341,6 +386,7 @@ export class WaterPass {
       u.uWaterRange.value[n].set(body.masked ? 0 : depth, clarity, body.swell, fronts)
       u.uWaterMotion.value[n].fromArray(waves)
       if (!body.masked) this.receivers.add(body)
+      if (body.projectedCaustics && !body.masked && !body.ocean && body.depth > 0.03) this.projectors.set(body, n)
       n++
     }
     for (const body of water.surfaces) {
@@ -387,6 +433,7 @@ export class WaterPass {
     this.hasCascade = false
     this.needsBackdrop = this.backing.value = false
     this.planes = 0
+    this.paneBand.set(-1e10, 1e10)
     // Let an independent basin's mirror follow the waterline. Shared
     // mirrors retain the authored height for other visible receivers.
     for (let i = 0; i < this.mirrors.length; i++) this.heights[i] = this.mirrors[i]
@@ -405,6 +452,14 @@ export class WaterPass {
         }
       }
       const visible = view.frustum.intersectsBox(box)
+      if (visible) {
+        // Use the surface under the eye for the side test so a diving
+        // camera switches with the wave instead of the mean waterline.
+        const eye = camera.position
+        const local = body.heightAt(eye.x, eye.z) ?? level
+        if (eye.y >= local) this.paneBand.x = Math.max(this.paneBand.x, local)
+        else this.paneBand.y = Math.min(this.paneBand.y, local)
+      } else this.projectors.delete(body)
       const sprayVisible = visible || this.seesSpray(body, view)
       if (
         visible &&
@@ -529,7 +584,7 @@ export class WaterPass {
     }
   }
 
-  reflect(gpu: WebGLRenderer, camera: PerspectiveCamera) {
+  reflect(gpu: DrawDevice, camera: PerspectiveCamera) {
     if (!this.showDrops) return
     this.reflecting.value = true
     this.bindMirrors(false)
@@ -547,12 +602,12 @@ export class WaterPass {
 
   // Keep the tiles behind floating actors available to a bent ray.
   // The drop pass can reuse the same target once the surface is complete.
-  backdrop(gpu: WebGLRenderer, frame: WebGLRenderTarget) {
+  backdrop(gpu: DrawDevice, frame: WebGLRenderTarget) {
     this.snapshot(gpu, frame, this.through)
     this.backing.value = true
   }
 
-  draw(gpu: WebGLRenderer, camera: PerspectiveCamera, frame: WebGLRenderTarget) {
+  drawSurface(gpu: DrawDevice, camera: PerspectiveCamera, frame: WebGLRenderTarget) {
     if (!this.visible && !this.showDrops) return
     // Include the bubbles in the transmitted image so waves bend them
     // too. Suspended drops sample the completed pool in a second pass.
@@ -562,6 +617,10 @@ export class WaterPass {
     // Inside the basin, bubbles are on the eye's side of the interface.
     // Test against the underside so upward views retain the foreground.
     if (this.showSubmergedAir) gpu.render(this.submergedBubbles, camera)
+  }
+
+  // Suspended water refracts the completed basin and its dry glazing.
+  drawSpray(gpu: DrawDevice, camera: PerspectiveCamera, frame: WebGLRenderTarget) {
     if (this.showDrops) {
       this.snapshot(gpu, frame, this.through)
       this.bindMirrors(true)
@@ -575,7 +634,7 @@ export class WaterPass {
     if (this.visible) gpu.render(this.spray, camera)
   }
 
-  private snapshot(gpu: WebGLRenderer, frame: WebGLRenderTarget, copy: WebGLRenderTarget, depth = true) {
+  private snapshot(gpu: DrawDevice, frame: WebGLRenderTarget, copy: WebGLRenderTarget, depth = true) {
     // Take one snapshot for all surfaces. Sampling either attachment of
     // the current framebuffer directly would be a WebGL feedback loop.
     copy.setSize(frame.width, frame.height)

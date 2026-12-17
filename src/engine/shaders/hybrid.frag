@@ -18,12 +18,43 @@ vec3 unpackN(vec2 p) {
   n.xy+=mix(vec2(1.),vec2(-1.),step(vec2(0.),e))*max(0.,-n.z);
   return normalize(n);
 }
+#ifdef WEBGPU
+uniform sampler2D tBounce,tBounceMaterial;
+uniform float uScreenBounce;
+// Bilateral reconstruction before applying the full-resolution albedo.
+// A thin rail or the edge of a window must not tint the geometry behind it.
+vec3 localLight(ivec2 pixel,float depth){
+  ivec2 limit=textureSize(tBounce,0)-1;
+  vec3 sum=vec3(0.);
+  float total=0.;
+  float inverseWidth=1./(.023+depth*.014);
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+    ivec2 q=clamp(pixel/2+ivec2(i,j),ivec2(0),limit);
+    vec4 sampleLight=texelFetch(tBounce,q,0);
+    vec2 gap=vec2(2*q+1-pixel)*.5;
+    float dz=(sampleLight.a-depth)*inverseWidth;
+    float w=exp2(-.85*dot(gap,gap)-dz*dz);
+    sum+=w*sampleLight.rgb;
+    total+=w;
+  }
+  vec4 albedo=texelFetch(tBounceMaterial,pixel,0);
+  return albedo.rgb*albedo.rgb*(albedo.a*uScreenBounce/max(.35,total))*sum;
+}
+#endif
 // A miss leaves the box-projected room / horizontal reflection untouched.
 // A hit can contain a moving actor including its current light and shadow.
 void main(){
   vec4 scene=textureLod(tScene,coord,0.);
+  ivec2 pixel=ivec2(gl_FragCoord.xy);
+  vec4 info=texelFetch(tInspection,pixel,0);
+  #ifdef WEBGPU
+  if(uScreenBounce>0.&&info.a>.0&&info.a<.95){
+    float z=depthAt(coord);
+    if(z<26.)scene.rgb+=localLight(pixel,z);
+  }
+  #endif
   fragColor=scene;
-  vec4 info=texelFetch(tInspection,ivec2(gl_FragCoord.xy),0);
+  if(uHybrid<=0.)return;
   bool pane=info.w>.96;
   if(!pane && (info.b<.014||info.a<.004))return;
   float depth=pane?exp2(info.z*6.)-1.:depthAt(coord);
@@ -35,6 +66,21 @@ void main(){
   if(angle<.012)return;
   float strength=pane?.116+.57*pow(1.-angle,3.):info.b;
   float rough=pane?.075:info.a;
+  vec3 tint=vec3(1.);
+  #ifdef WEBGPU
+  vec4 surface=texelFetch(tBounceMaterial,pixel,0);
+  if(pane&&surface.a>.5){
+    // Use the same two air/glass interfaces as the pane itself.
+    // Avoid superimposing a sharp image on a frosted window.
+    rough=surface.r;
+    strength=surface.g*(1.-smoothstep(.15,.64,rough));
+    if(strength<.006)return;
+  }
+  if(!pane&&surface.a<.999){
+    float conductor=(1.-surface.a)*(1.-pow(1.-angle,5.));
+    tint=mix(vec3(1.),surface.rgb*surface.rgb,conductor);
+  }
+  #endif
   vec3 dir=reflect(v,n);
   float scale=max(.019,.004*depth);
   vec3 origin=p+n*scale;
@@ -65,7 +111,15 @@ void main(){
       float edge=max(abs(uv.x-.5),abs(uv.y-.5));
       float confidence=(1.-smoothstep(.365,.495,edge))*(1.-smoothstep(.3,1.,error/thick));
       confidence*=1.-smoothstep(6.,17.,hi);
-      vec2 spread=vec2(1./uSize)*clamp(rough*rough*hi*14./max(.3,-q.z),.14,3.);
+      float footprint=rough*rough*hi/max(.3,-q.z);
+      vec2 spread=vec2(1./uSize)*clamp(footprint*14.,.14,3.);
+      #ifdef WEBGPU
+      // Approximate the reflection cone in screen pixels. Drop hits
+      // broader than our filter in favour of the rough room capture.
+      float radius=footprint*uSize.y*.105/uLens.y;
+      confidence*=1.-smoothstep(5.,29.,radius);
+      spread=clamp(radius,.14,6.)/uSize;
+      #endif
       vec3 nearby=unpackLight(textureLod(tScene,uv,0.).rgb)*.4;
       for(int k=0;k<4;k++){
         vec2 d=(vec2(k&1,k>>1)*2.-1.)*spread;
@@ -73,7 +127,7 @@ void main(){
       }
       float w=clamp(strength*confidence*uHybrid,0.,.82);
       vec3 here=unpackLight(scene.rgb);
-      fragColor=vec4(packLight(mix(here,nearby,w)),scene.a);
+      fragColor=vec4(packLight(mix(here,nearby*tint,w)),scene.a);
       return;
     }
     lo=s;

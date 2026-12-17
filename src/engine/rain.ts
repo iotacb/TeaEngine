@@ -12,10 +12,10 @@ import {
   SrcAlphaFactor,
   ZeroFactor,
   type IUniform,
-  type WebGLRenderer,
   type PerspectiveCamera,
 } from 'three'
 import { random } from './math'
+import type { DrawDevice } from './device'
 import vertex from './shaders/rain.vert?raw'
 import fragment from './shaders/rain.frag?raw'
 import shelter from './shaders/shelter.glsl?raw'
@@ -40,6 +40,7 @@ export class RainField {
       ),
     )
     this.material = new RawShaderMaterial({
+      name: 'rain',
       glslVersion: GLSL3,
       vertexShader: shelter + vertex,
       fragmentShader: encoding + fragment,
@@ -60,7 +61,7 @@ export class RainField {
     drops.frustumCulled = false
     this.scene.add(drops)
   }
-  draw(gpu: WebGLRenderer, cam: PerspectiveCamera, compact: boolean, intensity: number) {
+  draw(gpu: DrawDevice, cam: PerspectiveCamera, compact: boolean, intensity: number) {
     this.geometry.instanceCount = Math.floor((compact ? 9300 : count) * (0.48 + intensity * 0.52))
     this.material.uniforms.uDropScale.value = compact ? 1.06 : 0.86
     gpu.render(this.scene, cam)

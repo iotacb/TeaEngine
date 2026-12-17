@@ -5,6 +5,7 @@ uniform sampler2D tScene,tHalo,tAir,tDepth,tExposure,tBokeh;
 uniform vec2 uSize,uLens,uNearFar,uAirSize,uBlur;
 uniform vec3 uSun,uFog,uEnergy;
 uniform float uExposure,uDensity,uBloom,uFlash,uFlare,uContrast,uSplit,uShafts;
+uniform float uHeadroom;
 uniform mat4 uCamera,uLightMatrix;
 uniform highp sampler2DShadow tShadow;
 uniform float uPhase;
@@ -123,7 +124,17 @@ vec3 film(vec3 x){
   x=mix(x,vec3(y),smoothstep(1.8,12.,y)*.38);
   vec3 outColor=(x*(2.36*x+.13))/(x*(2.28*x+.76)+.125);
   outColor=pow(max(outColor,vec3(.0)),vec3(uContrast));
-  return pow(clamp(outColor,0.,1.),vec3(1./2.2));
+  outColor=clamp(outColor,0.,1.);
+  if(uHeadroom>1.){
+    // Extend only the shoulder. The toe and mid-grey stay at their SDR
+    // levels. A common luminance gain preserves coloured lamp highlights.
+    float room=uHeadroom-1.;
+    float excess=max(.0,y-.65);
+    float radiance=excess*excess/(.9+excess);
+    vec3 gain=x/max(.001,max(x.r,max(x.g,x.b)));
+    outColor+=gain*(room*radiance/(room+radiance));
+  }
+  return pow(outColor,vec3(1./2.2));
 }
 void main(){
   vec2 uv=coord;

@@ -5,8 +5,8 @@ import {
   Vector3,
   type TextureDataType,
   type IUniform,
-  type WebGLRenderer,
 } from 'three'
+import type { DrawDevice } from './device'
 import type { ReflectionVolume } from './types'
 
 const axes = [
@@ -58,7 +58,7 @@ export class Reflections {
   invalidate() {
     this.dirty = true
   }
-  update(gpu: WebGLRenderer, render: (camera: PerspectiveCamera) => void, step = false) {
+  update(gpu: DrawDevice, render: (camera: PerspectiveCamera) => void, step = false) {
     if (!this.dirty && !step) return
     const single = step && !this.dirty
     this.dirty = false

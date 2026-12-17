@@ -3,6 +3,7 @@ import { clamp } from './math'
 import { WetFloor, type WetFloorOptions } from './wetness'
 import { FX, type V3, type WorldData } from './types'
 import { WaterSurface, type WaterOptions } from './water-surface'
+import type { MaterialFinishes } from './finishes'
 
 type Noise = { data: ArrayLike<number>; width: number; height: number }
 const lifetime = 1.48
@@ -77,8 +78,9 @@ export class WaterField {
   readonly heights = new Float32Array(capacity)
   private readonly impacts: { point: V3; strength: number; age: number }[] = []
   constructor(
-    private readonly world: WorldData,
+    private readonly world: Pick<WorldData, 'receivers' | 'finishes'>,
     private readonly noise: Noise,
+    private readonly finishes?: MaterialFinishes,
   ) {}
   get count() {
     return this.impacts.length
@@ -90,22 +92,31 @@ export class WaterField {
   }
   private materialWetness([x, y, z]: V3) {
     const film = this.floor?.wetness([x, y, z])
-    if (film !== undefined) return film
-    for (const { bounds: b, plane, wet = 1, fx } of this.world.receivers) {
+    if (film !== undefined && !this.world.finishes?.length) return film
+    for (const { bounds: b, plane, wet = 1, fx, finish } of this.world.receivers) {
       if (x < b[0] || x > b[3] || y < b[1] - 0.02 || y > b[4] + 0.02 || z < b[2] || z > b[5]) continue
-      if (fx === FX.water) return wet
+      if (fx === FX.water) return film ?? wet
+      if (!finish && film !== undefined) return film
       const u = (x + 0.27 * z) * 0.083 + 0.2,
         v = (z - x * 0.16) * 0.083 + 0.07
       const a = (x + z * 0.39) * 0.386 + 0.41,
         c = (z + x * 0.21) * 0.386 + 0.21
       const tide = 0.59 * sample(this.noise, u, v, 0) + 0.24 * sample(this.noise, u, v, 1)
       const grit = 0.13 * sample(this.noise, a, c, 1) + 0.08 * sample(this.noise, a, c, 2)
+      const settings = finish ? (this.finishes?.at(finish) ?? this.world.finishes?.[finish - 1]) : undefined
+      if (settings) {
+        const water = film ?? (this.exposedAt?.(x, y, z) ? this.rainWetness : 0)
+        const coverage = Math.max(settings.puddles ?? 0, water)
+        const pools =
+          smooth(0.82 - 0.56 * coverage, 0.9 - 0.56 * coverage, tide + grit + 0.0375) * smooth(0, 0.1, coverage)
+        return Math.max(water, wet * pools, settings.wetness ?? 0)
+      }
       const edge = fx === FX.pool || (fx === undefined && plane === 1) ? 0.577 : fx === FX.ground ? 0.712 : 0.655
       const puddle =
         this.rainWetness && this.exposedAt?.(x, y, z) ? this.rainWetness * (fx === FX.ground ? 0.142 : 0.104) : 0
       return wet * smooth(edge - 0.025, edge + 0.042, tide + grit + 0.075 * 0.5 + puddle)
     }
-    return 0
+    return film ?? 0
   }
   /** Return local wetness so one event can inform both sound and visuals. */
   disturb(point: V3, strength = 1) {

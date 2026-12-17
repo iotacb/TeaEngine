@@ -427,7 +427,7 @@ option {
 }
 /* The adjustment panel always shows the complete final image behind it.
    Closing it restores the prior diagnostic view and split position. */
-main.adjusting :is(footer, #split, .tag) {
+main.adjusting :is(footer, #split, .tag, .tea-finishes) {
   display: none;
 }
 select:disabled {

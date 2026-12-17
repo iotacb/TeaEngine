@@ -12,6 +12,7 @@ import {
   post,
   rail,
 } from './drift-layout'
+import { floatStudy } from './flotilla'
 
 const el = (id: string) => document.getElementById(id)!
 const pressed = (id: string, on: boolean) => el(id).setAttribute('aria-pressed', String(on))
@@ -32,12 +33,13 @@ export function startDrift(
   const r = app.renderer,
     { camera, cloth } = r
   Object.assign(r.look, {
-    exposure: 1.17,
-    contrast: 1.15,
-    density: 0.005,
-    shafts: 0.47,
-    bloom: 0.046,
-    wind: 0.69,
+    exposure: 1.05,
+    contrast: 1.25,
+    density: 0.0065,
+    shafts: 2.15,
+    split: 0.32,
+    bloom: 0.041,
+    wind: 0.82,
     flare: 0.35,
     grain: 0.004,
   })
@@ -72,7 +74,9 @@ export function startDrift(
     color: [0.009, 0.122, 0.189],
     clarity: 8.7,
     refraction: 1.07,
-    caustics: 1.06,
+    capillary: 1.14,
+    projectedCaustics: 0.71,
+    caustics: 1.36,
     causticReach: 11.9,
     bubbles: 1.62,
     spillTo: runoff,
@@ -80,6 +84,8 @@ export function startDrift(
   const lane = Array.from({ length: floatCount }, (_, i) => r.actors.spawn(i % 10 < 2 ? 'coral' : 'ivory'))
   for (const marker of lane) marker.casts = false
   const ball = r.actors.spawn('ball')
+  let study = new URLSearchParams(location.search).has('floats') ? floatStudy(r, pool, walker) : undefined
+  pressed('toys', !!study)
   const velocity = new Vector3()
   let airborne = false,
     ballAge = 0
@@ -241,13 +247,15 @@ export function startDrift(
     walker.place(
       atCurtain
         ? { x: rail.x, y: deck, z: rail.z + (narrow ? 4.12 : 3.37), pitch: -0.084, yaw: 0 }
-        : {
-            x: narrow ? -3.12 : -5.68,
-            y: deck,
-            z: narrow ? -9.87 : -6.83,
-            pitch: narrow ? -0.145 : -0.083,
-            yaw: narrow ? -2.884 : -2.575,
-          },
+        : study
+          ? { x: narrow ? 3.13 : 5.35, y: deck, z: 10.01, pitch: narrow ? -0.34 : -0.29, yaw: 0.55 }
+          : {
+              x: narrow ? -3.12 : -5.68,
+              y: deck,
+              z: narrow ? -9.87 : -6.83,
+              pitch: narrow ? -0.145 : -0.083,
+              yaw: narrow ? -2.884 : -2.575,
+            },
     )
     walker.camera(camera, 0)
     camera.updateMatrixWorld()
@@ -259,9 +267,10 @@ export function startDrift(
     pool.clear()
     runoff.clear()
     place(false)
-    lift(!reduced)
+    lift(!reduced && !study)
     pool.prime(reduced ? 0.4 : 2.84)
     updateLane(0)
+    study?.reset()
     if (night) lighting(false)
   }
   const normal = new Vector3(),
@@ -510,6 +519,18 @@ export function startDrift(
     KeyF: () => dive(!diving),
     KeyC: () => place(!curtains),
     KeyE: throwBall,
+    KeyT: () => {
+      if (study) {
+        study.dispose()
+        study = undefined
+      } else {
+        study = floatStudy(r, pool, walker)
+        study.reset()
+        if (suspended) lift(false)
+      }
+      pressed('toys', !!study)
+      r.resetHistory()
+    },
     KeyN: () => lighting(!night),
     KeyR: reset,
   }
@@ -519,6 +540,7 @@ export function startDrift(
     dive: 'KeyF',
     curtain: 'KeyC',
     throw: 'KeyE',
+    toys: 'KeyT',
     night: 'KeyN',
     reset: 'KeyR',
   }))
@@ -627,6 +649,7 @@ export function startDrift(
       }
     }
     if (dt) updateLane(Math.min(1 / 24, dt))
+    if (dt) study?.update(tick, dt)
     moveBall(dt)
   }
   return reset

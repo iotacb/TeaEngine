@@ -1,8 +1,10 @@
 // Browser API. The authoring and native bake tools never enter this graph.
 export { TeaRuntime, useSmallLibrary, type Startup, type Tier } from './runtime'
+export { isWebGPU, type Backend, type DrawDevice, type Output } from './device'
 export { TeaRenderer, defaults, profiles, channels, type Channel, type Quality, type Look } from './renderer'
 export type { StillOptions } from './still'
 export { Actor, ActorLayer } from './actors'
+export { MaterialFinishes } from './finishes'
 export {
   Cloth,
   ClothField,

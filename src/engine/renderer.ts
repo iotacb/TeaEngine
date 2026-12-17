@@ -32,6 +32,8 @@ import {
   type IUniform,
 } from 'three'
 import { Kind, type V3, type Light } from './types'
+import { deviceLost, isWebGPU, type Backend, type DrawDevice, type Output } from './device'
+import type { WebGPUDriver } from './webgpu/driver'
 import type { Content } from './load'
 import { Visibility } from './visibility'
 import { Environment } from './environment'
@@ -52,6 +54,8 @@ import caustics from './shaders/caustics.glsl?raw'
 import room from './shaders/room.glsl?raw'
 import { Optics } from './optics'
 import { Sensor } from './sensor'
+import { MaterialFinishes } from './finishes'
+import { GlassPass } from './glass'
 import { printSize, readStill, type StillOptions } from './still'
 import { ActorLayer, type Pass } from './actors'
 import { ClothField } from './cloth'
@@ -89,6 +93,12 @@ const subpixels = [
   [-0.1875, 0.4375],
   [0.3125, -0.0625],
 ]
+// Low-discrepancy R2 sequence for long stationary histories. Stills
+// retain their centred four/eight sample pattern on both backends.
+const temporalSamples = Array.from({ length: 32 }, (_, i) => [
+  ((0.5 + (i + 1) * 0.75487766625) % 1) - 0.5,
+  ((0.5 + (i + 1) * 0.569840291) % 1) - 0.5,
+])
 
 // Allocate for the largest field once. Quality changes only adjust the
 // draw range and the first vertex of the denser indoor field.
@@ -123,6 +133,9 @@ export const channels = {
   ao: 8,
   air: 9,
   depth: 10,
+  metalness: 11,
+  wetness: 12,
+  clearcoat: 13,
 } as const
 export type Channel = keyof typeof channels
 
@@ -151,7 +164,28 @@ vec3 packLight(vec3 x){return sqrt(max(x,vec3(0.))/(1.+max(x,vec3(0.))));}
 vec3 unpackLight(vec3 x){return x*x/max(vec3(.015),1.-x*x);}
 `
 export class TeaRenderer {
-  readonly gpu: WebGLRenderer
+  readonly gpu: DrawDevice
+  get backend(): Backend {
+    return isWebGPU(this.gpu) ? 'webgpu' : 'webgl2'
+  }
+  /** Canvas presentation, independent of linear lighting precision. */
+  get output(): Output {
+    return isWebGPU(this.gpu) ? this.gpu.output : 'sdr'
+  }
+  private headroom = 4
+  /** Highlight ceiling relative to SDR white on an extended-range canvas. */
+  get hdrHeadroom() {
+    return this.headroom
+  }
+  set hdrHeadroom(peak: number) {
+    if (!Number.isFinite(peak) || peak < 1 || peak > 8) throw Error('HDR headroom must be between 1 and 8')
+    if (peak === this.headroom) return
+    this.headroom = peak
+    this.samples = 0
+  }
+  get lost() {
+    return deviceLost(this.gpu)
+  }
   readonly scene = new Scene()
   readonly camera = new PerspectiveCamera(65, 1, 0.045, 85)
   readonly sun: OrthographicCamera
@@ -168,10 +202,13 @@ export class TeaRenderer {
   readonly actors: ActorLayer
   readonly cloth = new ClothField()
   private readonly clothPass: ClothPass
+  private readonly architecture = new Group()
   private readonly moving = new Group()
   private readonly movingBounds = new Box3()
   readonly water: WaterField
+  readonly finishes: MaterialFinishes
   private waterPass?: WaterPass
+  private readonly glassPass?: GlassPass
   readonly environment: Environment
   private rain?: RainField
   private readonly reflections: Reflections
@@ -185,6 +222,18 @@ export class TeaRenderer {
   private readonly flashlight: WebGLRenderTarget
   /** Mix nearby screen-space hits into the fallback reflections. */
   reflectionMix = 1
+  private bounceStrength = 0
+  private readonly diffuse?: WebGLRenderTarget
+  /** One short-range bounce from visible diffuse surfaces, in WebGPU hybrid worlds. */
+  get screenBounce() {
+    return this.bounceStrength
+  }
+  set screenBounce(value: number) {
+    if (!Number.isFinite(value) || value < 0 || value > 2) throw Error('Screen bounce must be between 0 and 2')
+    if (value === this.bounceStrength) return
+    this.bounceStrength = value
+    this.samples = 0
+  }
   private readonly hybrid?: WebGLRenderTarget
   private wetAtlas?: WetAtlas
   private vapour?: Vapour
@@ -213,6 +262,7 @@ export class TeaRenderer {
   private readonly mirrors: WebGLRenderTarget[]
   private readonly mirrorCamera = new PerspectiveCamera()
   private readonly mirrorWindow = new ReflectionWindow()
+  private readonly mirrorScales = [1, 1]
   private readonly cachedViews = [new ViewCache(), new ViewCache()]
   private readonly primary: Visibility
   private readonly secondary: Visibility
@@ -271,27 +321,42 @@ export class TeaRenderer {
     compat = false,
     readonly mobile = false,
     readonly inspectable = false,
+    driver?: WebGPUDriver,
   ) {
-    const gpu = (this.gpu = new WebGLRenderer({
-      canvas,
-      antialias: false,
-      powerPreference: 'high-performance',
-      alpha: false,
-      stencil: false,
-    }))
-    gpu.autoClear = false
-    gpu.info.autoReset = false
+    const gpu = (this.gpu =
+      driver ??
+      new WebGLRenderer({
+        canvas,
+        antialias: false,
+        powerPreference: 'high-performance',
+        alpha: false,
+        stencil: false,
+      }))
+    if (!isWebGPU(gpu)) {
+      gpu.autoClear = false
+      gpu.info.autoReset = false
+    } else {
+      gpu.onOutputChange = this.resetHistory
+      for (const t of [this.developed, this.halo, ...this.historyTargets]) t.texture.type = HalfFloatType
+    }
     this.content = content
     const noise = content.weather.image
     if (!noise.data) throw Error('Missing weather pixels')
-    this.water = new WaterField(content.world, { ...noise, data: noise.data })
+    this.finishes = new MaterialFinishes(content.world.finishes, () => {
+      this.resetHistory()
+      this.reflections.invalidate()
+      for (const view of this.cachedViews) view.invalidate()
+    })
+    this.water = new WaterField(content.world, { ...noise, data: noise.data }, this.finishes)
     this.environment = new Environment(content, gpu)
     this.water.exposedAt = (x, y, z) => this.environment.shelter?.openAt(x, y, z) ?? true
     this.primary = new Visibility(content.world)
     this.secondary = new Visibility(content.world, false)
     this.quality = quality
     this.floatHDR =
-      !compat && (gpu.extensions.has('EXT_color_buffer_float') || gpu.extensions.has('EXT_color_buffer_half_float'))
+      isWebGPU(gpu) ||
+      (!compat &&
+        (gpu.extensions.has('EXT_color_buffer_float') || gpu.extensions.has('EXT_color_buffer_half_float')))
     const type = this.floatHDR ? HalfFloatType : UnsignedByteType
     const { config, encoding } = content.world
     const { grid, lights, dustVolumes = [] } = config
@@ -300,10 +365,30 @@ export class TeaRenderer {
     this.shadow.texture.minFilter = this.shadow.texture.magFilter = NearestFilter
     this.flashlight = shadowTarget(2)
     if (config.hybrid) this.hybrid = new WebGLRenderTarget(1, 1, { depthBuffer: false, type })
-    this.frame = new WebGLRenderTarget(1, 1, { type, count: inspectable || this.hybrid ? 2 : 1 })
+    const motion = isWebGPU(gpu) && content.pieces.some(piece => piece.part.model)
+    const indirect = isWebGPU(gpu) && !!this.hybrid
+    const surfaces = indirect ? 3 : inspectable || this.hybrid ? 2 : 1
+    this.frame = new WebGLRenderTarget(1, 1, { type, count: surfaces + Number(motion) })
+    if (motion) gpu.motionTarget = this.frame
+    if (indirect) {
+      gpu.diffuseTarget = this.frame
+      this.frame.textures[2].type = UnsignedByteType
+      this.diffuse = new WebGLRenderTarget(1, 1, { depthBuffer: false, type })
+      this.diffuse.texture.name = 'Tea indirect radiance'
+      this.diffuse.texture.userData.storage = true
+    }
     if (inspectable || this.hybrid) this.frame.textures[1].type = UnsignedByteType
     this.frame.depthTexture = new DepthTexture(1, 1, UnsignedIntType)
     this.mirrors = [new WebGLRenderTarget(1, 1, { type }), new WebGLRenderTarget(1, 1, { type })]
+    // Compute a new pyramid only on a mirror refresh. Distorted water
+    // samples it anisotropically, even when reusing an older capture.
+    if (isWebGPU(gpu) && this.hybrid) {
+      for (const target of this.mirrors) {
+        target.texture.generateMipmaps = true
+        target.texture.minFilter = LinearMipmapLinearFilter
+        target.texture.anisotropy = 4
+      }
+    }
     this.volume = new WebGLRenderTarget(1, 1, { depthBuffer: false, type })
     this.negative = new WebGLRenderTarget(1, 1, {
       type,
@@ -323,6 +408,10 @@ export class TeaRenderer {
       uStep: new Vector3(1, 1, 1).divide(vec(encoding.units)),
       uTexelStep: new Vector2(1 / encoding.texels[0], 1 / encoding.texels[1]),
       tAlbedo: content.albedo,
+      tFinishes: this.finishes.texture,
+      tGlassColor: null,
+      uPaneClip: new Vector3(),
+      tGlassDepth: null,
       tRelief: content.normal,
       tWeather: content.weather,
       tContact: content.contact,
@@ -348,8 +437,13 @@ export class TeaRenderer {
       tInspection: this.frame.textures[1] ?? null,
       uChannel: 0,
       uHybrid: 1,
+      uScreenBounce: 0,
+      tBounceMaterial: indirect ? this.frame.textures[2] : null,
+      tBounce: this.diffuse?.texture ?? null,
       uDivider: 0.5,
       tDeveloped: this.developed.texture,
+      tVelocity: motion ? this.frame.textures[surfaces] : null,
+      uLastVP: this.lastVP,
       tLast: null,
       tResolved: null,
       uOptics: new Vector4(),
@@ -421,6 +515,7 @@ export class TeaRenderer {
       uBasin: Array.from({ length: 8 }, () => new Vector4()),
       uWaterLight: Array.from({ length: 8 }, () => new Vector4()),
       uWaterRange: Array.from({ length: 8 }, () => new Vector4()),
+      uFocusGrid: Array.from({ length: 8 }, () => new Vector4()),
       uWaterMotion: Array.from({ length: 8 }, () => new Vector4()),
       uWaterFronts: Array.from({ length: 12 }, () => new Vector4()),
       uDensity: 1,
@@ -429,6 +524,7 @@ export class TeaRenderer {
       uContrast: 1,
       uFlare: 0,
       uExposure: 1,
+      uHeadroom: 1,
       uLightCount: lights.length,
       uBlur: this.motion,
       uDust: 1,
@@ -462,13 +558,30 @@ export class TeaRenderer {
       return mat
     }
     const surface = transport + shelterGLSL + vapourGLSL + room + caustics + worldFS
+    // Let GLSL drop unused cube and vertex samplers on 16-unit devices.
+    // WebGPU uses a fixed layout and counts vertex bindings separately.
+    const features: Record<string, number> = {}
+    if (!isWebGPU(gpu)) {
+      features.ROOM_COUNT = config.reflections?.length ?? 0
+      const rows = content.world.finishes?.length ?? 0
+      if (!rows) features.NO_FINISHES = 1
+      else if (features.ROOM_COUNT === 3 && gpu.capabilities.maxTextures === 16) {
+        // Three allocates texture indices from a shared pool for both
+        // stages. With three local cubes the fragment stage uses all 16.
+        const count = 5 * (rows + 1)
+        if (count + 64 <= gpu.capabilities.maxVertexUniforms) {
+          features.FINISH_VECTORS = count
+          this.uniforms.uFinishRows = { value: this.finishes.texture.image.data }
+        }
+      }
+    }
     const m = (this.mat = {
-      opaque: make(surface, true),
-      glass: make(surface, true, { PANE: 1 }),
-      cut: make(surface, true, { CUTOUT: 1 }),
+      opaque: make(surface, true, features),
+      glass: make(surface, true, { ...features, PANE: 1 }),
+      cut: make(surface, true, { ...features, CUTOUT: 1 }),
       reflect: make(surface, true, { REFLECT_PASS: 1 }),
       reflectCut: make(surface, true, { REFLECT_PASS: 1, CUTOUT: 1 }),
-      shadow: make(depthFS, true),
+      shadow: make(depthFS, true, { DEPTH_PASS: 1 }),
       shadowCut: make(depthFS, true, { CUTOUT: 1, DEPTH_PASS: 1 }),
       sky: make(skyFS),
       volume: make(airFS),
@@ -482,20 +595,26 @@ export class TeaRenderer {
       accumulate: make(historyFS),
       display: make(grain + displayFS),
     })
+    for (const [name, material] of Object.entries(m)) material.name = name
     m.shadow.colorWrite = m.shadowCut.colorWrite = false
     m.glass.transparent = true
     m.glass.depthWrite = false
+    if (content.world.finishes?.length && content.pieces.some(p => p.part.kind === Kind.glass)) {
+      this.glassPass = new GlassPass(this.frame, m.glass, content.pieces)
+      this.uniforms.tGlassColor.value = this.glassPass.color
+      this.uniforms.tGlassDepth.value = this.glassPass.depth
+    }
     this.actors = new ActorLayer(content.pieces, (kind, pass) => this.material(kind, pass))
     this.clothPass = new ClothPass(this.uniforms, m)
     this.moving.add(this.actors.root, this.clothPass.root)
-    this.scene.add(this.moving)
+    this.scene.add(this.moving, this.architecture)
     this.staticPieces = content.pieces.filter(piece => !piece.part.model)
     const capacity = new Map<number, number>()
     for (const { part } of this.staticPieces) capacity.set(part.kind, (capacity.get(part.kind) ?? 0) + 1)
     for (const [kind, count] of capacity) {
       const first = this.staticPieces.find(p => p.part.kind === kind)!
       const batch = new StaticBatch(first.geometry, this.material(kind, 'full'), kind, count)
-      this.scene.add(batch)
+      this.architecture.add(batch)
       this.batches[kind] = batch
     }
     const geometry = new BufferGeometry()
@@ -513,6 +632,7 @@ export class TeaRenderer {
       ),
     )
     const scattering = new RawShaderMaterial({
+      name: 'motes',
       glslVersion: GLSL3,
       vertexShader: '#define PROBES_ONLY\n' + transport + motesVS,
       defines: { DUST_VOLUMES: dustVolumes.length },
@@ -746,11 +866,13 @@ export class TeaRenderer {
     const prof = profiles[this.quality]
     this.frame.setSize(x, y)
     this.hybrid?.setSize(this.compactAA ? 1 : x, this.compactAA ? 1 : y)
+    this.diffuse?.setSize(this.compactAA ? 1 : Math.ceil(x / 2), this.compactAA ? 1 : Math.ceil(y / 2))
     this.samples = 0
     this.developed.setSize(this.compactAA ? 1 : x, this.compactAA ? 1 : y)
     for (const target of this.historyTargets) target.setSize(x, y)
     this.volume.setSize(...rect(x, y, prof.air))
     this.airSize.set(this.volume.width, this.volume.height)
+    this.mirrorScales.fill(1)
     for (let i = 0; i < this.mirrors.length; i++)
       this.mirrors[i].setSize(
         ...(i < this.content.world.config.mirrors.length
@@ -913,6 +1035,14 @@ export class TeaRenderer {
     for (const receiver of this.primary.visibleReceivers) {
       if (receiver.plane === i) window.add(receiver.box, this.mirrorVP[i])
     }
+    if (this.hybrid && !this.uniforms.uStill.value) {
+      const current = this.mirrorScales[i]
+      const scale = Math.min(this.compactAA ? 1 : 1.16, window.scale(current))
+      if (scale !== current) {
+        this.mirrorScales[i] = scale
+        target.setSize(...rect(this.size.x, this.size.y, profiles[this.quality].reflection * scale))
+      }
+    }
     target.scissorTest = window.fit(target.width, target.height)
     target.scissor.copy(window.scissor)
     this.gpu.setRenderTarget(target)
@@ -926,7 +1056,7 @@ export class TeaRenderer {
    * Finish submitting all samples at one simulation instant, then let the GPU
    * transfer the picture while play resumes. No change to the canvas or FOV. */
   async renderStill({ maxSide, samples = 4 }: StillOptions = {}) {
-    if (this.disposed || this.gpu.getContext().isContextLost()) throw Error('Renderer unavailable')
+    if (this.disposed || this.lost) throw Error('Renderer unavailable')
     if (![1, 4, 8].includes(samples)) throw Error('A still needs one, four or eight samples')
     const { gpu, camera, uniforms } = this
     const small = this.mobile || this.compactAA
@@ -977,6 +1107,8 @@ export class TeaRenderer {
       }
     }
     u.uStill.value = !!still
+    // The photo archive and canvas readback are standard-range sRGB.
+    u.uHeadroom.value = !still && this.output === 'hdr' ? this.headroom : 1
     const flashDelta = this.atmosphere(time, dt)
     const weather = this.environment.weather
     this.water.rainWetness = weather.wetness
@@ -1006,8 +1138,13 @@ export class TeaRenderer {
       u.uRoofScale.value = this.wetAtlas.scale
     }
     u.uImpacts.value = this.water.count
+    const bounce = this.diffuse ? this.screenBounce * clamp(look.gi) : 0
     const trace =
-      this.hybrid && !this.compactAA && this.reflectionMix > 0 && (!this.inspectable || this.divider <= 0)
+      this.hybrid &&
+      !this.compactAA &&
+      (this.reflectionMix > 0 || bounce > 0) &&
+      (!this.inspectable || this.divider <= 0)
+    u.uScreenBounce.value = bounce
     u.uChannel.value = trace ? -1 : channels[this.channel]
     u.uHybrid.value = clamp(this.reflectionMix, 0, 1)
     u.tScene.value = this.frame.texture
@@ -1085,6 +1222,10 @@ export class TeaRenderer {
         this.frame,
       )
       this.waterPass.prepare(this.water, this.primary, cam, this.actors)
+      this.waterPass.project(
+        gpu,
+        this.compactAA ? 0 : this.quality === 'ultra' ? 62 : this.quality === 'high' ? 43 : 30,
+      )
       if (this.waterPass.showDrops) this.mirrorDirty = true
       heights = this.waterPass.heights
     } else if (this.waterPass) {
@@ -1117,7 +1258,9 @@ export class TeaRenderer {
     // the pixel centre while moving, including when zooming a stationary camera.
     let stillness = 1
     const phase = still?.sample ?? this.index
-    const offset = subpixels[phase % subpixels.length]
+    const extended = isWebGPU(gpu) && !this.compactAA && this.temporalDetail && !still
+    const pattern = extended ? temporalSamples : subpixels
+    const offset = pattern[phase % pattern.length]
     const focal = 0.5 * p[5] * this.size.y
     const movement = this.priorEye.distanceTo(cam.position) / 5 + this.priorRotation.angleTo(cam.quaternion)
     const speed = focal * movement + Math.abs(focal - this.priorFocal)
@@ -1137,15 +1280,19 @@ export class TeaRenderer {
       const panes = this.batches[Kind.glass]
       const glazed = panes?.visible
       if (panes) panes.visible = false
-      this.moving.visible = false
-      gpu.render(this.scene, cam)
+      // Only the cooked room belongs in this extra capture. Custom
+      // objects attached to the scene still draw once with the actors.
+      gpu.render(this.architecture, cam)
       this.waterPass.backdrop(gpu, this.frame)
-      this.moving.visible = true
       for (const batch of this.batches) if (batch) batch.visible = false
       if (panes) panes.visible = glazed
     }
-    gpu.render(this.scene, cam)
-    this.waterPass?.draw(gpu, cam, this.frame)
+    if (this.glassPass) this.glassPass.draw(gpu, this.scene, cam, this.frame, this.waterPass)
+    else {
+      gpu.render(this.scene, cam)
+      this.waterPass?.drawSurface(gpu, cam, this.frame)
+    }
+    this.waterPass?.drawSpray(gpu, cam, this.frame)
     if (this.clothPass.sheer.children.length) gpu.render(this.clothPass.sheer, cam)
     u.uCascade.value = this.waterPass?.hasCascade ?? false
     if (look.dust > 0) gpu.render(this.dust, cam)
@@ -1160,6 +1307,16 @@ export class TeaRenderer {
     p[8] = ox
     p[9] = oy
     if (trace && this.hybrid) {
+      if (bounce > 0 && this.diffuse && isWebGPU(gpu)) {
+        gpu.indirect(
+          this.frame,
+          this.diffuse,
+          cam,
+          this.subpixel,
+          u.uPhase.value,
+          this.quality === 'ultra' ? 32 : this.quality === 'high' ? 20 : 12,
+        )
+      }
       this.drawScreen(this.mat.hybrid, this.hybrid)
       u.tScene.value = this.hybrid.texture
     }
@@ -1198,7 +1355,7 @@ export class TeaRenderer {
     this.reproject.multiplyMatrices(this.lastVP, cam.matrixWorld)
     this.lastVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
     u.tLast.value = old.texture
-    u.uBlend.value = Math.min(0.886, this.samples / (this.samples + 1))
+    u.uBlend.value = Math.min(extended ? 31 / 32 : 0.886, this.samples / (this.samples + 1))
     if (this.compactAA) u.uBlend.value = Math.min(0.87, 0.442 + stillness * 0.435, u.uBlend.value)
     // Reject history while the headlamp switches on or off.
     u.uBlend.value *= Math.max(0, 1 - 8 * lightChange)
@@ -1206,14 +1363,18 @@ export class TeaRenderer {
     this.drawScreen(this.compactAA ? this.mat.out : this.mat.accumulate, active)
     u.tResolved.value = active.texture
     if (!still || still.sample === still.samples - 1) this.drawScreen(this.mat.display, still?.dest ?? null)
+    if (isWebGPU(gpu)) gpu.submit()
     this.samples++
     this.index++
   }
   dispose() {
     this.disposed = true
     this.environment.dispose()
+    this.finishes.texture.dispose()
+    this.glassPass?.dispose()
     this.waterPass?.dispose()
     this.hybrid?.dispose()
+    this.diffuse?.dispose()
     this.vapour?.dispose()
     this.wetAtlas?.dispose()
     this.rain?.dispose()
