@@ -362,25 +362,32 @@ export class WebGPUDriver {
     y: number,
     width: number,
     height: number,
-    pixels: Uint8Array,
+    pixels: Uint8Array | Uint16Array,
   ) {
     this.end()
-    const pitch = Math.ceil((width * 4) / 256) * 256
+    const texture = this.images.get(target.texture).gpu
+    const stride = width * 4 * pixels.BYTES_PER_ELEMENT
+    if (
+      texture.format !== (pixels instanceof Uint16Array ? 'rgba16float' : 'rgba8unorm') ||
+      pixels.byteLength < stride * height
+    )
+      throw Error('Readback array does not match the render target')
+    const pitch = Math.ceil(stride / 256) * 256
     const buffer = this.current.createBuffer({
       label: 'Tea still',
       size: pitch * height,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     })
     try {
-      this.commands().copyTextureToBuffer(
-        { texture: this.images.get(target.texture).gpu, origin: [x, y] },
-        { buffer, bytesPerRow: pitch },
-        [width, height],
-      )
+      this.commands().copyTextureToBuffer({ texture, origin: [x, y] }, { buffer, bytesPerRow: pitch }, [
+        width,
+        height,
+      ])
       this.submit()
       await buffer.mapAsync(GPUMapMode.READ)
       const bytes = new Uint8Array(buffer.getMappedRange())
-      for (let j = 0; j < height; j++) pixels.set(bytes.subarray(j * pitch, j * pitch + width * 4), j * width * 4)
+      const dest = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+      for (let j = 0; j < height; j++) dest.set(bytes.subarray(j * pitch, j * pitch + stride), j * stride)
       buffer.unmap()
       return pixels
     } finally {

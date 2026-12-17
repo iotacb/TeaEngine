@@ -6,6 +6,9 @@ uniform vec2 uSize,uLens,uNearFar,uAirSize,uBlur;
 uniform vec3 uSun,uFog,uEnergy;
 uniform float uExposure,uDensity,uBloom,uFlash,uFlare,uContrast,uSplit,uShafts;
 uniform float uHeadroom;
+uniform bool uLinearStill;
+uniform sampler2D tLast;
+uniform float uBlend;
 uniform mat4 uCamera,uLightMatrix;
 uniform highp sampler2DShadow tShadow;
 uniform float uPhase;
@@ -71,9 +74,7 @@ vec3 bilateralAir(vec2 uv,float z) {
 }
 vec3 imageAt(vec2 uv){return unpackLight(texture(tScene,uv).rgb);}
 #ifdef MOBILE_AA
-uniform sampler2D tLast;
 uniform mat4 uReproject;
-uniform float uBlend;
 uniform bool uStill;
 vec4 combine(vec3 current,vec3 point,float stable,float support){
   if(stable<.75)return vec4(current,0.);
@@ -189,6 +190,14 @@ void main(){
     vec3 transmission=exp(-vec3(2.42,1.04,.78)*opticalLength);
     vec3 inscatter=uMedium.rgb*(.16+.065*uEnergy+.19*towards);
     color=mix(inscatter,color,transmission);
+  }
+  if(uLinearStill){
+    // Accumulate radiance before exposure, glare and the display curve.
+    // 65504 is the largest finite positive sample in a HALF channel.
+    color=clamp(color,0.,65504.);
+    if(uBlend>0.)color=mix(color,texelFetch(tLast,ivec2(gl_FragCoord.xy),0).rgb,uBlend);
+    fragColor=vec4(color,1.);
+    return;
   }
   color+=texture(tHalo,uv).rgb*uBloom*10.;
   vec2 optical=meter.rg;

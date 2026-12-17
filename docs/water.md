@@ -18,6 +18,8 @@ In the [TeaEngine checkout](https://github.com/iotacb/TeaEngine), run `npm ci` a
 
 At `/water.html?floats&materials#drift`, try the floating loungers and vinyl rings with **WASD** and drag to look. **T** or the ring button toggles the toys, **M** opens the materials and **R** restores the starting positions. This layout uses the same basin as Drift and starts with the suspended water released. Use `/water.html?materials#pool` to compare a wet deck with the outdoor waterfall. Add `webgpu` or `webgl` to the query before the hash to choose the renderer. The [surface guide](finishes.md#physical-finishes) explains wetness and glass.
 
+Use the camera button or **P** to download the current view without controls. It saves a [linear OpenEXR](engine.md#export-a-linear-hdr-photograph) when floating-point readback is available, or a graded JPEG in compatibility mode. The game continues after capture. The button's tooltip shows which format is active.
+
 For a reflective floor that only needs footstep rings, use a wet material in the level. Set `wet` between 0 and 1, match the horizontal patch to a mirror height and choose `FX.water` for a continuous film or `FX.floor` for patchy wetness. Use a simulated surface when you need moving geometry, height queries, wakes or foam.
 
 ## Add a puddle to Sun Court

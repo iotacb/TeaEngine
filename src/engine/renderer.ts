@@ -2,6 +2,7 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
   HalfFloatType,
+  FloatType,
   UnsignedByteType,
   UnsignedIntType,
   RedFormat,
@@ -56,7 +57,7 @@ import { Optics } from './optics'
 import { Sensor } from './sensor'
 import { MaterialFinishes } from './finishes'
 import { GlassPass } from './glass'
-import { printSize, readStill, type StillOptions } from './still'
+import { printSize, readEXR, readStill, type StillOptions } from './still'
 import { ActorLayer, type Pass } from './actors'
 import { ClothField } from './cloth'
 import { ClothPass } from './cloth-pass'
@@ -525,6 +526,7 @@ export class TeaRenderer {
       uFlare: 0,
       uExposure: 1,
       uHeadroom: 1,
+      uLinearStill: false,
       uLightCount: lights.length,
       uBlur: this.motion,
       uDust: 1,
@@ -1055,13 +1057,43 @@ export class TeaRenderer {
   /** Photograph the current pose at a resolution independent of the display.
    * Finish submitting all samples at one simulation instant, then let the GPU
    * transfer the picture while play resumes. No change to the canvas or FOV. */
-  async renderStill({ maxSide, samples = 4 }: StillOptions = {}) {
+  async renderStill(options: StillOptions = {}) {
+    return this.photograph(options, false, readStill)
+  }
+  /** An HDR monitor is not required for floating-point capture. */
+  get canRenderEXR() {
+    return isWebGPU(this.gpu) || (this.floatHDR && this.gpu.extensions.has('EXT_color_buffer_float'))
+  }
+  /** A scene-linear OpenEXR with the same pose and sample settings as a still. */
+  async renderEXR(options: StillOptions = {}) {
+    if (!this.canRenderEXR) throw Error('OpenEXR capture requires WebGPU or floating-point WebGL 2')
+    return this.photograph(options, true, readEXR)
+  }
+  private photograph<T>(
+    { maxSide, samples = 4 }: StillOptions,
+    linear: boolean,
+    read: (gpu: DrawDevice, frame: WebGLRenderTarget) => Promise<T>,
+  ) {
     if (this.disposed || this.lost) throw Error('Renderer unavailable')
     if (![1, 4, 8].includes(samples)) throw Error('A still needs one, four or eight samples')
     const { gpu, camera, uniforms } = this
     const small = this.mobile || this.compactAA
     const [w, h] = printSize(camera.aspect, small, gpu.capabilities.maxTextureSize, maxSide)
-    const dest = new WebGLRenderTarget(w, h, { depthBuffer: false })
+    // WebGPU already has two half-float histories. WebGL 2 needs
+    // readable floating-point targets only for this exposure.
+    const reuse = linear && isWebGPU(gpu)
+    const targets = reuse
+      ? this.historyTargets
+      : Array.from(
+          { length: linear && samples > 1 ? 2 : 1 },
+          () =>
+            new WebGLRenderTarget(w, h, {
+              depthBuffer: false,
+              type: linear ? FloatType : UnsignedByteType,
+              magFilter: NearestFilter,
+              minFilter: NearestFilter,
+            }),
+        )
     const { x, y } = this.size
     const motion = this.motion.clone()
     const prior = this.index
@@ -1072,23 +1104,36 @@ export class TeaRenderer {
       this.motion.set(0, 0)
       this.resizePasses(w, h)
       for (let sample = 0; sample < samples; sample++) {
-        this.render(uniforms.uTime.value, 0, { sample, samples, dest })
+        const dest = targets[sample % targets.length]
+        const previous = linear && sample ? targets[1 - (sample % 2)] : undefined
+        this.render(uniforms.uTime.value, 0, { sample, samples, dest, linear, previous })
       }
-      return readStill(gpu, dest)
+      return read(gpu, targets[(samples - 1) % targets.length])
     } finally {
       p[8] = ox
       p[9] = oy
       this.motion.copy(motion)
       this.index = prior
       gpu.setRenderTarget(null)
-      dest.dispose()
+      if (!reuse) for (const target of targets) target.dispose()
+      if (linear) uniforms.tLast.value = null
       this.resizePasses(x, y)
     }
   }
   draw(time: number, dt: number) {
     this.render(time, dt)
   }
-  private render(time: number, dt: number, still?: { sample: number; samples: number; dest: WebGLRenderTarget }) {
+  private render(
+    time: number,
+    dt: number,
+    still?: {
+      sample: number
+      samples: number
+      dest: WebGLRenderTarget
+      linear: boolean
+      previous?: WebGLRenderTarget
+    },
+  ) {
     const { gpu, camera: cam, uniforms: u, look } = this
     gpu.info.reset()
     cam.updateMatrixWorld()
@@ -1107,6 +1152,7 @@ export class TeaRenderer {
       }
     }
     u.uStill.value = !!still
+    u.uLinearStill.value = !!still?.linear
     // The photo archive and canvas readback are standard-range sRGB.
     u.uHeadroom.value = !still && this.output === 'hdr' ? this.headroom : 1
     const flashDelta = this.atmosphere(time, dt)
@@ -1139,16 +1185,17 @@ export class TeaRenderer {
     }
     u.uImpacts.value = this.water.count
     const bounce = this.diffuse ? this.screenBounce * clamp(look.gi) : 0
+    const divider = still?.linear ? 0 : this.divider
     const trace =
       this.hybrid &&
       !this.compactAA &&
       (this.reflectionMix > 0 || bounce > 0) &&
-      (!this.inspectable || this.divider <= 0)
+      (!this.inspectable || divider <= 0)
     u.uScreenBounce.value = bounce
     u.uChannel.value = trace ? -1 : channels[this.channel]
     u.uHybrid.value = clamp(this.reflectionMix, 0, 1)
     u.tScene.value = this.frame.texture
-    u.uDivider.value = this.divider
+    u.uDivider.value = divider
     this.sensor.parameters(u.uMeter.value, u.uSensor.value)
     u.uFineHistory.value = this.temporalDetail
     u.uExposure.value = look.exposure * this.sensor.gain(this.optics.fStop)
@@ -1344,6 +1391,13 @@ export class TeaRenderer {
       this.drawScreen(this.mat.negative, this.negative)
       this.drawScreen(this.mat.bokeh, this.bokeh)
       u.tBokeh.value = this.bokeh.texture
+    }
+    if (still?.linear) {
+      u.tLast.value = still.previous?.texture ?? null
+      u.uBlend.value = still.sample / (still.sample + 1)
+      this.drawScreen(this.mat.out, still.dest)
+      if (isWebGPU(gpu)) gpu.submit()
+      return
     }
     if (!this.compactAA) this.drawScreen(this.mat.out, this.developed)
     const active = this.historyTargets[this.index % 2],

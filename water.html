@@ -84,11 +84,18 @@
           </svg>
           Rain
         </button>
+        <button id="photo" hidden aria-label="Save photo" title="Save photo (P)" aria-keyshortcuts="P">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+            <circle cx="12" cy="12.5" r="4" />
+          </svg>
+        </button>
         <button id="reset" aria-label="Reset scene" title="Reset scene (R)">
           <svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></svg>
         </button>
       </div>
     </header>
+    <span id="photo-status" role="status"></span>
     <footer hidden>
       <p id="guide"></p>
       <nav aria-label="Water scenes">

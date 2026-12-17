@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { preview } from 'vite'
 import sharp from 'sharp'
 import { launch, watchGraphics } from './browser.mjs'
+import { checkEXR } from './check-exr.mjs'
 import { checkFinishes } from './check-finishes.mjs'
 import { checkCaustics } from './check-caustics.mjs'
 import { checkGlass } from './check-glass.mjs'
@@ -190,8 +191,17 @@ try {
   assert.equal(legacy.result[0], 'webgl2')
   assert.equal(legacy.result[1], 'sdr')
   const baseline = await photo(legacy.page)
+  await checkEXR(legacy.page, baseline)
   await checkGlass(legacy.page)
   await legacy.page.close()
+  const compact = await pool('compat')
+  assert.deepEqual(compact.result, ['webgl2', 'sdr', false])
+  assert.equal(await compact.page.evaluate(() => window.tea.canRenderEXR), false)
+  await checkEXR(compact.page, baseline)
+  const [download] = await Promise.all([compact.page.waitForEvent('download'), compact.page.keyboard.press('p')])
+  assert.equal(download.suggestedFilename(), 'Tidewater-pool.jpg')
+  assert.equal((await sharp(await download.path()).metadata()).format, 'jpeg')
+  await compact.page.close()
   for (const reason of ['no-adapter', 'software', 'no-device']) {
     const declined = await pool('hdr', reason)
     assert.deepEqual(declined.result.slice(0, 2), ['webgl2', 'sdr'])
@@ -226,6 +236,7 @@ try {
     assert.deepEqual(result, ['webgpu', 'sdr', true])
     await checkModules(page)
     const native = await photo(page)
+    await checkEXR(page, native)
     const change = distance(baseline, native)
     console.log('Pool mean absolute difference per 8-bit channel', change.toFixed(2))
     assert.ok(change < 12, 'WebGPU and WebGL Pool photographs diverged')

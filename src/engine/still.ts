@@ -1,5 +1,5 @@
-import type { WebGLRenderTarget } from 'three'
-import { deviceLost, type DrawDevice } from './device'
+import { DataTexture, FloatType, HalfFloatType, RGBAFormat, type WebGLRenderTarget } from 'three'
+import { deviceLost, isWebGPU, type DrawDevice } from './device'
 
 export type StillOptions = {
   /** Requested long edge, subject to the device and pixel budget. */
@@ -41,4 +41,26 @@ export async function readStill(gpu: DrawDevice, target: WebGLRenderTarget) {
   if (!ctx) throw Error('Could not allocate photograph')
   ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0)
   return canvas
+}
+
+/** Both renderers keep offscreen rows bottom-up. EXRExporter reverses
+ * the scanlines while packing the file. Start the copy before the first
+ * await so the caller can immediately release or reuse the targets. */
+export async function readEXR(gpu: DrawDevice, target: WebGLRenderTarget) {
+  const { width, height } = target
+  const length = width * height * 4
+  let data: Uint16Array<ArrayBuffer> | Float32Array<ArrayBuffer>
+  if (isWebGPU(gpu)) {
+    data = new Uint16Array(length)
+    await gpu.readRenderTargetPixelsAsync(target, 0, 0, width, height, data)
+  } else {
+    data = new Float32Array(length)
+    await gpu.readRenderTargetPixelsAsync(target, 0, 0, width, height, data)
+  }
+  if (deviceLost(gpu)) throw Error('Context lost while developing HDR photograph')
+  const { EXRExporter } = await import('three/addons/exporters/EXRExporter.js')
+  const type = data instanceof Uint16Array ? HalfFloatType : FloatType
+  const source = new DataTexture(data, width, height, RGBAFormat, type)
+  const bytes = await new EXRExporter().parse(source, { type: HalfFloatType })
+  return new Blob([bytes], { type: 'image/x-exr' })
 }

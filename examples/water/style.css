@@ -135,14 +135,32 @@ button {
 }
 .tools button {
   height: 42px;
+  white-space: nowrap;
   padding: 0 15px;
   font-size: 13px;
 }
 #reset,
+#photo,
 #toys,
 #night {
   padding: 0;
   width: 42px;
+}
+#photo:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+#photo-status:not(:empty) {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #f8fcf9;
+  background: #072835da;
+  padding: 10px 18px;
+  border-radius: 22px;
+  pointer-events: none;
+  white-space: nowrap;
 }
 button:hover {
   background-color: #256073;
@@ -180,6 +198,12 @@ button[hidden],
   background: #f8fcf9a0;
   border-radius: 50%;
 }
+@media (min-width: 966px) and (max-width: 1050px) {
+  #drift-tools button:not(#toys, #night) {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+}
 @media (max-width: 965px) {
   header {
     padding-top: max(14px, env(safe-area-inset-top));
@@ -190,7 +214,7 @@ button[hidden],
   .title img {
     width: 36px;
   }
-  .tools button:not(#reset, #night, #toys) svg {
+  .tools button:not(#reset, #night, #toys, #photo) svg {
     display: none;
   }
   h1 {
@@ -205,6 +229,7 @@ button[hidden],
     height: 38px;
   }
   #reset,
+  #photo,
   #toys,
   #night {
     width: 38px;
@@ -236,7 +261,7 @@ button[hidden],
   #toys {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
-    right: calc(max(3vw, env(safe-area-inset-right)) + 88px);
+    right: calc(max(3vw, env(safe-area-inset-right)) + 132px);
   }
   header:has(#drift-tools:not([hidden])) {
     align-items: flex-start;
@@ -255,7 +280,7 @@ button[hidden],
   #night {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
-    right: calc(max(3vw, env(safe-area-inset-right)) + 44px);
+    right: calc(max(3vw, env(safe-area-inset-right)) + 88px);
   }
   p {
     padding: 0 12px;
@@ -265,6 +290,17 @@ button[hidden],
   nav button {
     font-size: clamp(9px, 2.67vw, 11px);
     min-width: 0;
+  }
+}
+@media (max-width: 516px) {
+  .tools button:is(#pilot, #rain, #source) {
+    font-size: 0;
+    gap: 0;
+    width: 38px;
+    padding: 0;
+  }
+  .tools button:is(#pilot, #rain, #source) svg {
+    display: block;
   }
 }
 @media (max-width: 383px) {

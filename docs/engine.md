@@ -162,7 +162,7 @@ Use `TeaRuntime.create` on an unused canvas. The default `backend: 'auto'` tries
 | `output: 'sdr'` | Present an ordinary SDR image on either renderer. |
 | `output: 'hdr'` | Request a WebGPU canvas with `rgba16float` and extended tone mapping, even on an SDR screen. Fall back to SDR if the browser lacks this configuration. |
 
-Read `r.backend` and `r.output` for the selected modes. An extended canvas still needs an HDR display and OS support to show highlights above white. `r.hdrHeadroom` sets the peak relative to SDR white, from 1 to 8, default 4. Exposure and bloom operate before presentation. `renderStill()`, the photo archive and downloads retain SDR output so existing photo tools keep working.
+Read `r.backend` and `r.output` for the selected modes. An extended canvas still needs an HDR display and OS support to show highlights above white. `r.hdrHeadroom` sets the peak relative to SDR white, from 1 to 8, default 4. Exposure and bloom operate before presentation. `renderStill()` and the JPEG photo archive retain SDR output. Use `renderEXR()` for ungraded high-dynamic-range photographs.
 
 Use `r.lost` to check availability. The runtime pauses on loss, requests a replacement WebGPU device and rebuilds resources from CPU data. Handle `app.onContext(lost)` to suspend and resume gameplay. Set `app.onError` to show a recovery screen when restoration fails. A canvas keeps its original context type. Create a fresh canvas to switch renderers after startup.
 
@@ -376,6 +376,7 @@ To use the result in your own game, import the saved JSON in Vite with `import p
 | `SoundStage` | Create on a user gesture, call `volume(0.6)`, then use `note`, `rustle`, `wind` and `drone`. Voices have pan and a send to a procedural room response. An offline audio context and clock are optional. |
 | `r.optics` | `fStop` selects the aperture. Zero disables blur. Set `focalLength` and `sensor` in millimetres. `focusDistance` is in metres. Zero enables centre autofocus. |
 | `await r.renderStill({ maxSide, samples })` | Returns a new canvas of the 3D view without HTML overlays. The optional sample count is 1, 4 or 8. Four samples at fixed time and exposure are the default. |
+| `r.canRenderEXR`, `await r.renderEXR({ maxSide, samples })` | Check availability, then capture a scene-linear OpenEXR `Blob` for compositing or grading. The same size and sample limits apply. |
 | `PhotoArchive` | Open with a per-game database name. Call `await photograph(r, id)` to capture a still with a JPEG and thumbnail, then `put` its result. For a live-resolution copy call `photograph(canvas, id)` during `after`. Check `persistent` to warn about session-only storage. Use `remove` and `dispose` to release data and URLs. |
 
 For a camera with selective focus, set `r.optics.fStop = 1.8` or `4` and call `r.optics.matchCamera(r.camera)` after updating the projection matrix. That derives the physical focal length from the film gate, aspect and field of view. The default gate is 36 mm on the longer side. In automatic focus mode the renderer meters the median depth at the centre of the image. Let it settle, set `r.optics.locked = true` to hold that distance and move the camera to reframe. Set the lock to false to resume. A positive `focusDistance` overrides the meter. Resetting camera history also clears the held reading.
@@ -383,6 +384,14 @@ For a camera with selective focus, set `r.optics.fStop = 1.8` or `4` and call `r
 Depth of field uses two optional half-resolution passes in linear light. The shader estimates a signed circle of confusion for each surface. It integrates separate near and far layers over a sampled aperture, before tone mapping. Blur is limited to 1.45% of the longer side, up to 48 pixels in radius. This screen-space estimate uses the depth of the visible opaque surface. It cannot reveal hidden geometry behind a blurred edge or focus independently on the virtual image in a reflection. Use `fStop = 0` for the fastest, fully sharp walking view.
 
 A still keeps the camera aspect ratio. Its default long edge is 2,560 pixels on desktop, with an explicit limit of 3,840. Compact and mobile cap the result at 1,600 pixels and 1.2 megapixels. The requested size can be reduced to fit the pixel budget and the GPU's texture limit. Wait for one capture before starting another. Use this for photographs or inspection because each sample renders a complete frame.
+
+### Export a linear HDR photograph
+
+The camera button in Tidewater calls `await r.renderEXR({ maxSide: 1920, samples: 4 })` when `r.canRenderEXR` is true. WebGPU and WebGL 2 with floating-point colour buffers (`EXT_color_buffer_float`) can capture EXR on an SDR screen. Encoded compatibility mode cannot. A direct call on an unsupported device rejects. For an ordinary photograph, use `await jpeg(await r.renderStill())`.
+
+The ZIP-compressed OpenEXR holds half-float RGBA samples in the engine's linear RGB space with sRGB primaries. It includes reflections, water, depth of field, fog, mist and scattering. Sampling happens before exposure, bloom, lens flare, film response, noise and the display transform. The inspector split and HTML controls are excluded. Values are relative scene radiance, independent of the canvas headroom. Open the file as linear RGB and choose a view transform or exposure in the editor.
+
+Only the first EXR request loads the encoder. To download, pass `URL.createObjectURL(blob)` and a filename ending in `.exr` to `download` from `@tea-engine/core`. Revoke the URL once the browser has started the download. See `examples/water/main.ts` in the engine checkout for a camera that falls back to JPEG.
 
 All tiers combine a spatial edge filter with subpixel sampling over time. Compact uses a smaller history neighbourhood. The other tiers bound reprojected history against local color variance. Reset history after teleporting the camera.
 

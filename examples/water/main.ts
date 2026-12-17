@@ -1,7 +1,9 @@
 import {
   CollisionMap,
   defaults,
+  download,
   embeddedAssets,
+  jpeg,
   ExplorerInput,
   TeaRuntime,
   Walker,
@@ -80,9 +82,49 @@ async function open(initial: number) {
     output.textContent = 'Opening Tidewater…'
     void open(index).catch(failed)
   }
+  const photo = el('photo') as HTMLButtonElement
+  const status = el('photo-status')
+  const hdr = r.canRenderEXR
+  photo.hidden = photo.disabled = false
+  photo.title = hdr ? 'Save HDR photo (.exr, P)' : 'Save photo (.jpg, P)'
+  photo.setAttribute('aria-label', photo.title)
+  status.textContent = ''
+  let feedback = 0
+  abort.signal.addEventListener('abort', () => {
+    clearTimeout(feedback)
+    status.textContent = ''
+    photo.hidden = true
+  })
+  async function savePhoto() {
+    if (photo.disabled) return
+    photo.disabled = true
+    clearTimeout(feedback)
+    status.textContent = hdr ? 'Developing OpenEXR…' : 'Developing photo…'
+    const name = 'Tidewater-' + (scenes.includes(location.hash) ? location.hash : scenes[initial]).slice(1)
+    try {
+      const options = { maxSide: app.mobile ? 1280 : 1920 }
+      const blob = hdr ? await r.renderEXR(options) : await jpeg(await r.renderStill(options))
+      if (abort.signal.aborted) return
+      const url = URL.createObjectURL(blob)
+      download(url, name + (hdr ? '.exr' : '.jpg'))
+      setTimeout(() => URL.revokeObjectURL(url), 30000)
+      status.textContent = ''
+    } catch (error) {
+      if (abort.signal.aborted) return
+      console.error(error)
+      status.textContent = 'Could not save this photo.'
+      feedback = window.setTimeout(() => {
+        status.textContent = ''
+      }, 3500)
+    } finally {
+      if (!abort.signal.aborted) photo.disabled = false
+    }
+  }
+  input.bind(photo, 'KeyP')
   const shortcuts = (key: string) => {
     if (/^Digit[1-7]$/.test(key)) choose(Number(key[5]) - 1)
     else if (key === 'KeyH') document.body.classList.toggle('clean')
+    else if (key === 'KeyP') void savePhoto()
     else if (key === 'KeyM') {
       editor.open = editor.element.hidden || !editor.open
       editor.element.hidden = false
